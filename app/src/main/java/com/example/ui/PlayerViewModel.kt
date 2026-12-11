@@ -1,0 +1,442 @@
+package com.example.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.CleanTubeDatabase
+import com.example.data.local.QueueItemEntity
+import com.example.data.local.WatchHistoryEntity
+import com.example.data.preferences.CleanTubeSettings
+import com.example.data.preferences.InterfaceMode
+import com.example.data.preferences.QualityCap
+import com.example.data.preferences.SettingsDataStore
+import com.example.data.repository.CleanTubeRepository
+import com.example.engine.CleanTubeScripts
+import com.example.engine.SponsorBlockClient
+import com.example.engine.SponsorSegment
+import com.example.engine.YouTubeUrlParser
+import com.example.remote.PhoneRemoteServer
+import com.example.remote.RemoteCommand
+import com.example.remote.RemoteStatusSnapshot
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class ControlSheet {
+    NONE,
+    SEARCH_AND_CONTROLS,
+    HISTORY_AND_QUEUE,
+    PHONE_REMOTE,
+    ENGINE_SETTINGS
+}
+
+data class NowPlayingState(
+    val videoId: String = "",
+    val title: String = "CleanTube Theater",
+    val channel: String = "Ad-Free TV Mode",
+    val positionSeconds: Long = 0L,
+    val durationSeconds: Long = 0L,
+    val isPlaying: Boolean = false
+)
+
+data class RemoteServerState(
+    val isRunning: Boolean = false,
+    val url: String? = null,
+    val lastCommand: String? = null
+)
+
+sealed interface PlayerCommand {
+    data class LoadUrl(val url: String) : PlayerCommand
+    data class RunJs(val script: String) : PlayerCommand
+    data object Reload : PlayerCommand
+    data class UpdateRefreshRate(val fps: Float, val enabled: Boolean) : PlayerCommand
+}
+
+data class CleanTubeUiState(
+    val settings: CleanTubeSettings = CleanTubeSettings(),
+    val history: List<WatchHistoryEntity> = emptyList(),
+    val queue: List<QueueItemEntity> = emptyList(),
+    val nowPlaying: NowPlayingState = NowPlayingState(),
+    val remoteServer: RemoteServerState = RemoteServerState(),
+    val activeSheet: ControlSheet = ControlSheet.NONE,
+    val searchQuery: String = "",
+    val historyFilter: String = "",
+    val hudPinned: Boolean = true,
+    val statusBanner: String? = null
+)
+
+class PlayerViewModel(application: Application) : AndroidViewModel(application) {
+    private val repository = CleanTubeRepository(
+        dao = CleanTubeDatabase.getInstance(application).cleanTubeDao(),
+        settingsDataStore = SettingsDataStore(application)
+    )
+    private val sponsorBlockClient = SponsorBlockClient()
+
+    private val _nowPlaying = MutableStateFlow(NowPlayingState())
+    private val _remoteServer = MutableStateFlow(RemoteServerState())
+    private val _activeSheet = MutableStateFlow(ControlSheet.NONE)
+    private val _searchQuery = MutableStateFlow("")
+    private val _historyFilter = MutableStateFlow("")
+    private val _hudPinned = MutableStateFlow(true)
+    private val _statusBanner = MutableStateFlow<String?>(null)
+
+    private val _commands = MutableSharedFlow<PlayerCommand>(extraBufferCapacity = 32)
+    val commands: SharedFlow<PlayerCommand> = _commands.asSharedFlow()
+
+    private var currentSponsorSegments: List<SponsorSegment> = emptyList()
+    private var loadedSponsorVideoId: String = ""
+    private var skippedSegmentKeys = mutableSetOf<String>()
+
+    val uiState: StateFlow<CleanTubeUiState> = combine(
+        repository.settings,
+        repository.watchHistory,
+        repository.queue,
+        _nowPlaying,
+        _remoteServer,
+        _activeSheet,
+        _searchQuery,
+        _historyFilter,
+        _hudPinned,
+        _statusBanner
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        CleanTubeUiState(
+            settings = values[0] as CleanTubeSettings,
+            history = values[1] as List<WatchHistoryEntity>,
+            queue = values[2] as List<QueueItemEntity>,
+            nowPlaying = values[3] as NowPlayingState,
+            remoteServer = values[4] as RemoteServerState,
+            activeSheet = values[5] as ControlSheet,
+            searchQuery = values[6] as String,
+            historyFilter = values[7] as String,
+            hudPinned = values[8] as Boolean,
+            statusBanner = values[9] as String?
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = CleanTubeUiState()
+    )
+
+    private val remoteServer = PhoneRemoteServer(
+        scope = viewModelScope,
+        statusProvider = {
+            val s = uiState.value
+            RemoteStatusSnapshot(
+                title = s.nowPlaying.title,
+                channel = s.nowPlaying.channel,
+                videoId = s.nowPlaying.videoId,
+                isPlaying = s.nowPlaying.isPlaying,
+                positionSeconds = s.nowPlaying.positionSeconds,
+                durationSeconds = s.nowPlaying.durationSeconds,
+                adsBlocked = s.settings.adsBlockedTotal,
+                queueCount = s.queue.size
+            )
+        },
+        onCommand = ::handleRemoteCommand,
+        onStateChanged = { running, url, lastCmd ->
+            _remoteServer.update {
+                it.copy(
+                    isRunning = running,
+                    url = url,
+                    lastCommand = lastCmd ?: it.lastCommand
+                )
+            }
+        }
+    )
+
+    init {
+        viewModelScope.launch {
+            repository.settings
+                .map { it.phoneRemoteEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    if (enabled) remoteServer.start() else remoteServer.stop()
+                }
+        }
+    }
+
+    override fun onCleared() {
+        remoteServer.stop()
+        super.onCleared()
+    }
+
+    fun openSheet(sheet: ControlSheet) {
+        _activeSheet.value = sheet
+        if (sheet == ControlSheet.PHONE_REMOTE) {
+            remoteServer.refreshAddress()
+        }
+    }
+
+    fun closeSheet() {
+        _activeSheet.value = ControlSheet.NONE
+    }
+
+    fun toggleHudPinned() {
+        _hudPinned.update { !it }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun updateHistoryFilter(filter: String) {
+        _historyFilter.value = filter
+    }
+
+    fun clearBanner() {
+        _statusBanner.value = null
+    }
+
+    fun showBanner(message: String) {
+        _statusBanner.value = message
+    }
+
+    fun submitSearchOrUrl(input: String, enqueueInsteadOfPlay: Boolean = false) {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return
+        val mode = uiState.value.settings.interfaceMode
+        val videoId = YouTubeUrlParser.extractVideoId(trimmed)
+
+        if (videoId != null) {
+            if (enqueueInsteadOfPlay) {
+                viewModelScope.launch {
+                    repository.enqueueVideo(videoId = videoId, addedBy = "Search")
+                    _statusBanner.value = "Added video to Up Next queue"
+                }
+            } else {
+                playVideoById(videoId, resumeFromHistory = true)
+            }
+        } else {
+            val url = YouTubeUrlParser.buildSearchUrl(trimmed, mode)
+            _commands.tryEmit(PlayerCommand.LoadUrl(url))
+            _activeSheet.value = ControlSheet.NONE
+        }
+    }
+
+    fun playVideoById(
+        videoId: String,
+        resumeFromHistory: Boolean = true,
+        explicitResumeSeconds: Long? = null
+    ) {
+        viewModelScope.launch {
+            val resumeSec = explicitResumeSeconds ?: if (resumeFromHistory) {
+                repository.getHistoryItem(videoId)?.positionSeconds ?: 0L
+            } else {
+                0L
+            }
+            val mode = uiState.value.settings.interfaceMode
+            val url = YouTubeUrlParser.buildWatchUrl(videoId, mode, resumeSec)
+            _commands.tryEmit(PlayerCommand.LoadUrl(url))
+            _activeSheet.value = ControlSheet.NONE
+        }
+    }
+
+    fun togglePlayPause() {
+        _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.togglePlayPauseScript()))
+    }
+
+    fun submitJsCommand(script: String) {
+        _commands.tryEmit(PlayerCommand.RunJs(script))
+    }
+
+    fun seekBy(seconds: Int) {
+        _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.seekBySecondsScript(seconds)))
+    }
+
+    fun playNextInQueue() {
+        viewModelScope.launch {
+            val next = repository.popNextQueuedVideo()
+            if (next != null) {
+                playVideoById(next.videoId, resumeFromHistory = false)
+            } else {
+                _statusBanner.value = "Up Next queue is empty"
+            }
+        }
+    }
+
+    fun removeFromQueue(id: Long) {
+        viewModelScope.launch { repository.removeFromQueue(id) }
+    }
+
+    fun deleteHistoryItem(videoId: String) {
+        viewModelScope.launch { repository.deleteHistoryItem(videoId) }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            repository.clearHistory()
+            _statusBanner.value = "Local watch history cleared"
+        }
+    }
+
+    fun onAdBlockedFromEngine(count: Int) {
+        viewModelScope.launch {
+            repository.incrementAdsBlocked(count.coerceAtLeast(1))
+        }
+    }
+
+    fun onPlaybackStateFromEngine(
+        videoId: String,
+        title: String,
+        channel: String,
+        positionSeconds: Long,
+        durationSeconds: Long,
+        isPlaying: Boolean,
+        isEnded: Boolean
+    ) {
+        _nowPlaying.value = NowPlayingState(
+            videoId = videoId,
+            title = title.ifBlank { "Playing Video" },
+            channel = channel.ifBlank { "YouTube" },
+            positionSeconds = positionSeconds,
+            durationSeconds = durationSeconds,
+            isPlaying = isPlaying
+        )
+
+        if (videoId.isNotBlank() && positionSeconds > 0) {
+            viewModelScope.launch {
+                repository.recordWatchProgress(
+                    videoId = videoId,
+                    title = title,
+                    channelName = channel,
+                    positionSeconds = positionSeconds,
+                    durationSeconds = durationSeconds
+                )
+            }
+        }
+
+        // Load SponsorBlock segments once per video
+        if (videoId.isNotBlank() && videoId != loadedSponsorVideoId && uiState.value.settings.sponsorBlockEnabled) {
+            loadedSponsorVideoId = videoId
+            skippedSegmentKeys.clear()
+            currentSponsorSegments = emptyList()
+            viewModelScope.launch {
+                currentSponsorSegments = sponsorBlockClient.fetchSkipSegments(videoId)
+            }
+        }
+
+        // Auto-skip sponsor segments cleanly
+        if (uiState.value.settings.sponsorBlockEnabled && isPlaying && currentSponsorSegments.isNotEmpty()) {
+            val pos = positionSeconds.toDouble()
+            val match = currentSponsorSegments.firstOrNull { seg ->
+                val key = "${videoId}_${seg.startSeconds}_${seg.endSeconds}"
+                key !in skippedSegmentKeys && pos >= seg.startSeconds && pos < seg.endSeconds - 1.0
+            }
+            if (match != null) {
+                val key = "${videoId}_${match.startSeconds}_${match.endSeconds}"
+                skippedSegmentKeys.add(key)
+                _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.seekToSecondsScript(match.endSeconds)))
+                _statusBanner.value = "Skipped ${match.category} segment"
+                viewModelScope.launch { repository.incrementSponsorsSkipped(1) }
+            }
+        }
+
+        // Match refresh rate on Android 5+ when playback starts
+        if (isPlaying && uiState.value.settings.matchRefreshRate) {
+            _commands.tryEmit(PlayerCommand.UpdateRefreshRate(60f, true))
+        }
+
+        if (isEnded) {
+            onVideoEndedFromEngine()
+        }
+    }
+
+    fun onVideoEndedFromEngine() {
+        viewModelScope.launch {
+            val next = repository.popNextQueuedVideo()
+            if (next != null) {
+                playVideoById(next.videoId, resumeFromHistory = false)
+            }
+        }
+    }
+
+    // Engine Settings actions
+    fun setAdBlockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAdBlockEnabled(enabled)
+            _commands.tryEmit(PlayerCommand.Reload)
+        }
+    }
+
+    fun setSponsorBlockEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setSponsorBlockEnabled(enabled) }
+    }
+
+    fun setInterfaceMode(mode: InterfaceMode) {
+        viewModelScope.launch {
+            repository.setInterfaceMode(mode)
+            _commands.tryEmit(PlayerCommand.LoadUrl(mode.url))
+        }
+    }
+
+    fun setQualityCap(cap: QualityCap) {
+        viewModelScope.launch {
+            repository.setQualityCap(cap)
+            _commands.tryEmit(PlayerCommand.Reload)
+        }
+    }
+
+    fun setForceSdr(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setForceSdr(enabled)
+            _commands.tryEmit(PlayerCommand.Reload)
+        }
+    }
+
+    fun setMatchRefreshRate(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setMatchRefreshRate(enabled)
+            _commands.tryEmit(PlayerCommand.UpdateRefreshRate(if (enabled) 60f else 0f, enabled))
+        }
+    }
+
+    fun setPhoneRemoteEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setPhoneRemoteEnabled(enabled) }
+    }
+
+    fun goHomeUrl() {
+        _commands.tryEmit(PlayerCommand.LoadUrl(uiState.value.settings.interfaceMode.url))
+        _activeSheet.value = ControlSheet.NONE
+    }
+
+    private fun handleRemoteCommand(cmd: RemoteCommand) {
+        when (cmd) {
+            is RemoteCommand.Search -> submitSearchOrUrl(cmd.query, enqueueInsteadOfPlay = false)
+            is RemoteCommand.PlayNow -> submitSearchOrUrl(cmd.input, enqueueInsteadOfPlay = false)
+            is RemoteCommand.Enqueue -> {
+                val vid = YouTubeUrlParser.extractVideoId(cmd.input)
+                if (vid != null) {
+                    viewModelScope.launch {
+                        repository.enqueueVideo(vid, addedBy = "Phone Remote")
+                        _statusBanner.value = "Phone Remote queued video"
+                    }
+                } else {
+                    submitSearchOrUrl(cmd.input, enqueueInsteadOfPlay = false)
+                }
+            }
+            RemoteCommand.TogglePlayPause -> togglePlayPause()
+            is RemoteCommand.SeekDelta -> seekBy(cmd.seconds)
+            RemoteCommand.NextVideo -> playNextInQueue()
+            RemoteCommand.ToggleMute -> {
+                _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.toggleMuteScript()))
+            }
+            is RemoteCommand.DpadKey -> {
+                _commands.tryEmit(
+                    PlayerCommand.RunJs(
+                        CleanTubeScripts.dispatchRemoteKeyScript(cmd.keyCode, cmd.keyName)
+                    )
+                )
+            }
+        }
+    }
+}

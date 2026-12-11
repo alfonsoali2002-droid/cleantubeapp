@@ -1,0 +1,6 @@
+{
+  "name": "CleanTube",
+  "description": "Ad-free YouTube TV and clean web player for Android 5+ devices with SponsorBlock, local watch history, voice search, and Wi-Fi phone remote.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
