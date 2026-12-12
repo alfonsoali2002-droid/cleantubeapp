@@ -12,13 +12,27 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,11 +41,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.preferences.InterfaceMode
 import com.example.ui.ControlSheet
-import com.example.ui.PlayerCommand
 import com.example.ui.PlayerViewModel
 import com.example.ui.components.CleanTubeHud
 import com.example.ui.player.CleanTubeWebView
@@ -122,13 +137,15 @@ fun CleanTubeScreen(viewModel: PlayerViewModel) {
                 settings = uiState.settings,
                 commands = viewModel.commands,
                 enableBackNavigation = uiState.activeSheet == ControlSheet.NONE,
+                isWatchingVideo = uiState.nowPlaying.videoId.isNotBlank(),
+                onExitVideoPlayback = { viewModel.exitVideoPlayback() },
                 onAdBlocked = { count -> viewModel.onAdBlockedFromEngine(count) },
                 onPlaybackState = { vid, title, chan, pos, dur, playing, ended ->
                     viewModel.onPlaybackStateFromEngine(vid, title, chan, pos, dur, playing, ended)
                 },
                 onVideoEnded = { viewModel.onVideoEndedFromEngine() },
                 onSwitchToMobileMode = {
-                    viewModel.setInterfaceMode(com.example.data.preferences.InterfaceMode.MOBILE_CLEAN)
+                    viewModel.setInterfaceMode(InterfaceMode.MOBILE_CLEAN)
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -137,7 +154,9 @@ fun CleanTubeScreen(viewModel: PlayerViewModel) {
                 uiState = uiState,
                 onOpenSheet = { viewModel.openSheet(it) },
                 onVoiceSearch = launchVoiceSearch,
+                onCycleAspectRatio = { viewModel.cycleAspectRatio() },
                 onToggleHudPinned = { viewModel.toggleHudPinned() },
+                onSetHudPinned = { viewModel.setHudPinned(it) },
                 modifier = Modifier.align(Alignment.TopCenter)
             )
 
@@ -146,14 +165,48 @@ fun CleanTubeScreen(viewModel: PlayerViewModel) {
                 viewModel = viewModel,
                 onVoiceSearch = launchVoiceSearch,
                 onRunJs = { js ->
-                    // Dispatch via ViewModel helper
                     scope.launch {
-                        // Reuse ViewModel seek/toggle or direct command emission
                         viewModel.submitJsCommand(js)
                     }
                 },
                 onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
             )
+
+            // Brief on-screen label shown whenever the video Aspect Ratio changes
+            AnimatedVisibility(
+                visible = uiState.aspectRatioOverlayLabel != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(16.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                    tonalElevation = 8.dp,
+                    modifier = Modifier.testTag("aspect_ratio_overlay_label")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AspectRatio,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "${stringResource(R.string.label_aspect_ratio)}: ${uiState.aspectRatioOverlayLabel.orEmpty()}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
         }
     }
 }

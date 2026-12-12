@@ -3,9 +3,8 @@ package com.example.ui.player
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.view.KeyEvent
 import android.view.ViewGroup
-import androidx.core.graphics.toColorInt
-import androidx.core.net.toUri
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
@@ -53,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.toColorInt
+import androidx.core.net.toUri
 import com.example.data.preferences.CleanTubeSettings
 import com.example.data.preferences.InterfaceMode
 import com.example.engine.AdBlockFilter
@@ -67,6 +68,11 @@ private const val TV_USER_AGENT =
 
 private const val MOBILE_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.116 Mobile Safari/537.36"
+
+private fun isVideoWatchUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    return url.contains("/watch") || url.contains("v=") || url.contains("/shorts/")
+}
 
 private class CleanTubeJsBridge(
     private val onAdBlockedCallback: (Int) -> Unit,
@@ -119,6 +125,8 @@ fun CleanTubeWebView(
     settings: CleanTubeSettings,
     commands: SharedFlow<PlayerCommand>,
     enableBackNavigation: Boolean,
+    isWatchingVideo: Boolean,
+    onExitVideoPlayback: () -> Unit,
     onAdBlocked: (Int) -> Unit,
     onPlaybackState: (
         videoId: String,
@@ -136,11 +144,16 @@ fun CleanTubeWebView(
     val context = LocalContext.current
     val activity = context as? Activity
     val latestSettings by rememberUpdatedState(settings)
+    val latestEnableBack by rememberUpdatedState(enableBackNavigation)
+    val latestIsWatching by rememberUpdatedState(isWatchingVideo)
+    val latestOnExitVideoPlayback by rememberUpdatedState(onExitVideoPlayback)
     val latestOnAdBlocked by rememberUpdatedState(onAdBlocked)
     val latestOnPlaybackState by rememberUpdatedState(onPlaybackState)
     val latestOnVideoEnded by rememberUpdatedState(onVideoEnded)
 
     var lastInterfaceMode by remember { mutableStateOf(settings.interfaceMode) }
+    var lastBrowseUrl by remember { mutableStateOf(settings.interfaceMode.url) }
+    var currentPageUrl by remember { mutableStateOf(settings.interfaceMode.url) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var hasLoadedOnce by remember { mutableStateOf(false) }
     var loadErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -158,8 +171,70 @@ fun CleanTubeWebView(
                 loadProgress = progress
                 if (progress >= 85) hasLoadedOnce = true
             },
+            onUrlVisited = { url ->
+                if (!url.isNullOrBlank()) {
+                    currentPageUrl = url
+                    if (!isVideoWatchUrl(url)) {
+                        lastBrowseUrl = url
+                    }
+                }
+            },
             onLoadError = { message -> loadErrorMessage = message }
         )
+    }
+
+    val canNavigateBackCleanly = {
+        val current = webView.url ?: currentPageUrl
+        latestIsWatching || isVideoWatchUrl(current) || webView.canGoBack()
+    }
+
+    val performCleanBack: () -> Unit = {
+        val current = webView.url ?: currentPageUrl
+        if (latestIsWatching || isVideoWatchUrl(current)) {
+            webView.evaluateJavascript(CleanTubeScripts.pauseAndExitPlaybackScript(), null)
+            latestOnExitVideoPlayback()
+            val historyList = webView.copyBackForwardList()
+            var targetSteps = 0
+            for (idx in historyList.currentIndex - 1 downTo 0) {
+                val itemUrl = historyList.getItemAtIndex(idx).url
+                if (!isVideoWatchUrl(itemUrl)) {
+                    targetSteps = idx - historyList.currentIndex
+                    break
+                }
+            }
+            if (targetSteps < 0 && webView.canGoBackOrForward(targetSteps)) {
+                webView.goBackOrForward(targetSteps)
+            } else {
+                val fallback = lastBrowseUrl.takeIf { !isVideoWatchUrl(it) }
+                    ?: latestSettings.interfaceMode.url
+                webView.loadUrl(fallback)
+            }
+            webView.postDelayed({
+                webView.evaluateJavascript(CleanTubeScripts.blurSidebarAndFocusContentScript(), null)
+            }, 250L)
+        } else if (webView.canGoBack()) {
+            webView.goBack()
+            webView.postDelayed({
+                webView.evaluateJavascript(CleanTubeScripts.blurSidebarAndFocusContentScript(), null)
+            }, 250L)
+        }
+    }
+
+    // Intercept hardware/TV remote KEYCODE_BACK directly on WebView so YouTube TV never opens or cycles its sidebar
+    DisposableEffect(webView) {
+        webView.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && latestEnableBack && canNavigateBackCleanly()) {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    performCleanBack()
+                }
+                true
+            } else {
+                false
+            }
+        }
+        onDispose {
+            webView.setOnKeyListener(null)
+        }
     }
 
     // Update User-Agent when switching between YouTube TV Leanback & Mobile Clean Web
@@ -173,8 +248,16 @@ fun CleanTubeWebView(
         }
         if (lastInterfaceMode != settings.interfaceMode) {
             lastInterfaceMode = settings.interfaceMode
+            lastBrowseUrl = settings.interfaceMode.url
             loadErrorMessage = null
             webView.loadUrl(settings.interfaceMode.url)
+        }
+    }
+
+    // Live-sync config changes (quality, aspect ratio, sidebar items) into WebView
+    LaunchedEffect(settings.qualityCap, settings.aspectRatio, settings.hiddenSidebarItems) {
+        if (webView.url != null) {
+            webView.evaluateJavascript(CleanTubeScripts.buildBootstrapScript(settings), null)
         }
     }
 
@@ -211,8 +294,8 @@ fun CleanTubeWebView(
         }
     }
 
-    BackHandler(enabled = enableBackNavigation && webView.canGoBack()) {
-        webView.goBack()
+    BackHandler(enabled = enableBackNavigation && (isWatchingVideo || isVideoWatchUrl(currentPageUrl) || webView.canGoBack())) {
+        performCleanBack()
     }
 
     DisposableEffect(webView) {
@@ -349,6 +432,7 @@ private fun createConfiguredWebView(
     onPlaybackState: (String, String, String, Long, Long, Boolean, Boolean) -> Unit,
     onVideoEnded: (String) -> Unit,
     onProgressChanged: (Int) -> Unit,
+    onUrlVisited: (String?) -> Unit,
     onLoadError: (String?) -> Unit
 ): WebView {
     return WebView(context).apply {
@@ -423,12 +507,18 @@ private fun createConfiguredWebView(
                 return !(host.contains("youtube.com") || host.contains("youtu.be") || host.contains("google.com"))
             }
 
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                onUrlVisited(url)
+            }
+
             override fun onPageStarted(
                 view: WebView?,
                 url: String?,
                 favicon: android.graphics.Bitmap?
             ) {
                 super.onPageStarted(view, url, favicon)
+                onUrlVisited(url)
                 onLoadError(null)
                 view?.evaluateJavascript(
                     CleanTubeScripts.buildBootstrapScript(settingsProvider()),
@@ -438,6 +528,7 @@ private fun createConfiguredWebView(
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                onUrlVisited(url)
                 view?.evaluateJavascript(
                     CleanTubeScripts.buildBootstrapScript(settingsProvider()),
                     null

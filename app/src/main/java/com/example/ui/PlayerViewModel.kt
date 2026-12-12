@@ -10,6 +10,8 @@ import com.example.data.preferences.CleanTubeSettings
 import com.example.data.preferences.InterfaceMode
 import com.example.data.preferences.QualityCap
 import com.example.data.preferences.SettingsDataStore
+import com.example.data.preferences.SidebarMenuItem
+import com.example.data.preferences.VideoAspectRatio
 import com.example.data.repository.CleanTubeRepository
 import com.example.engine.CleanTubeScripts
 import com.example.engine.SponsorBlockClient
@@ -18,6 +20,8 @@ import com.example.engine.YouTubeUrlParser
 import com.example.remote.PhoneRemoteServer
 import com.example.remote.RemoteCommand
 import com.example.remote.RemoteStatusSnapshot
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -71,7 +75,8 @@ data class CleanTubeUiState(
     val searchQuery: String = "",
     val historyFilter: String = "",
     val hudPinned: Boolean = true,
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val aspectRatioOverlayLabel: String? = null
 )
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
@@ -88,6 +93,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _historyFilter = MutableStateFlow("")
     private val _hudPinned = MutableStateFlow(true)
     private val _statusBanner = MutableStateFlow<String?>(null)
+    private val _aspectRatioOverlayLabel = MutableStateFlow<String?>(null)
 
     private val _commands = MutableSharedFlow<PlayerCommand>(extraBufferCapacity = 32)
     val commands: SharedFlow<PlayerCommand> = _commands.asSharedFlow()
@@ -95,6 +101,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var currentSponsorSegments: List<SponsorSegment> = emptyList()
     private var loadedSponsorVideoId: String = ""
     private var skippedSegmentKeys = mutableSetOf<String>()
+    private var aspectOverlayClearJob: Job? = null
 
     val uiState: StateFlow<CleanTubeUiState> = combine(
         repository.settings,
@@ -106,7 +113,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _searchQuery,
         _historyFilter,
         _hudPinned,
-        _statusBanner
+        _statusBanner,
+        _aspectRatioOverlayLabel
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         CleanTubeUiState(
@@ -119,7 +127,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             searchQuery = values[6] as String,
             historyFilter = values[7] as String,
             hudPinned = values[8] as Boolean,
-            statusBanner = values[9] as String?
+            statusBanner = values[9] as String?,
+            aspectRatioOverlayLabel = values[10] as String?
         )
     }.stateIn(
         scope = viewModelScope,
@@ -183,6 +192,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleHudPinned() {
         _hudPinned.update { !it }
+    }
+
+    fun setHudPinned(pinned: Boolean) {
+        _hudPinned.value = pinned
     }
 
     fun updateSearchQuery(query: String) {
@@ -253,6 +266,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.seekBySecondsScript(seconds)))
     }
 
+    fun exitVideoPlayback() {
+        _nowPlaying.value = NowPlayingState()
+        _hudPinned.value = true
+    }
+
     fun playNextInQueue() {
         viewModelScope.launch {
             val next = repository.popNextQueuedVideo()
@@ -296,8 +314,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         _nowPlaying.value = NowPlayingState(
             videoId = videoId,
-            title = title.ifBlank { "Playing Video" },
-            channel = channel.ifBlank { "YouTube" },
+            title = title.ifBlank { if (videoId.isBlank()) "CleanTube Theater" else "Playing Video" },
+            channel = channel.ifBlank { if (videoId.isBlank()) "Ad-Free TV Mode" else "YouTube" },
             positionSeconds = positionSeconds,
             durationSeconds = durationSeconds,
             isPlaying = isPlaying
@@ -360,7 +378,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Engine Settings actions
+    // Engine & UI Settings actions
     fun setAdBlockEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.setAdBlockEnabled(enabled)
@@ -382,8 +400,65 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun setQualityCap(cap: QualityCap) {
         viewModelScope.launch {
             repository.setQualityCap(cap)
-            _commands.tryEmit(PlayerCommand.Reload)
+            val updated = uiState.value.settings.copy(qualityCap = cap)
+            _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.buildBootstrapScript(updated)))
+            _statusBanner.value = when (cap) {
+                QualityCap.AUTO -> "Quality set to Auto (1080p max)"
+                QualityCap.HD_1080P -> "Quality set to 1080p Full HD"
+                QualityCap.HD_720P -> "Quality capped at 720p HD"
+                QualityCap.SD_480P -> "Quality capped at 480p"
+                QualityCap.SD_360P -> "Quality capped at 360p"
+            }
         }
+    }
+
+    fun cycleAspectRatio() {
+        val next = uiState.value.settings.aspectRatio.next()
+        setAspectRatio(next)
+    }
+
+    fun setAspectRatio(ratio: VideoAspectRatio) {
+        viewModelScope.launch {
+            repository.setAspectRatio(ratio)
+            val updated = uiState.value.settings.copy(aspectRatio = ratio)
+            _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.buildBootstrapScript(updated)))
+            showAspectRatioLabel(ratio.label)
+        }
+    }
+
+    private fun showAspectRatioLabel(label: String) {
+        _aspectRatioOverlayLabel.value = label
+        aspectOverlayClearJob?.cancel()
+        aspectOverlayClearJob = viewModelScope.launch {
+            delay(1800)
+            _aspectRatioOverlayLabel.value = null
+        }
+    }
+
+    fun setSidebarItemVisible(item: SidebarMenuItem, visible: Boolean) {
+        viewModelScope.launch {
+            repository.setSidebarItemVisible(item, visible)
+            val currentHidden = uiState.value.settings.hiddenSidebarItems.toMutableSet()
+            if (visible) currentHidden.remove(item) else currentHidden.add(item)
+            val updated = uiState.value.settings.copy(hiddenSidebarItems = currentHidden)
+            _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.buildBootstrapScript(updated)))
+        }
+    }
+
+    fun navigateToSidebarItem(item: SidebarMenuItem) {
+        val mode = uiState.value.settings.interfaceMode
+        val url = when (item) {
+            SidebarMenuItem.HOME -> mode.url
+            SidebarMenuItem.SHORTS -> if (mode == InterfaceMode.TV_LEANBACK) "https://www.youtube.com/tv#/shorts" else "https://m.youtube.com/shorts"
+            SidebarMenuItem.SUBSCRIPTIONS -> if (mode == InterfaceMode.TV_LEANBACK) "https://www.youtube.com/tv#/subscriptions" else "https://m.youtube.com/feed/subscriptions"
+            SidebarMenuItem.HISTORY -> if (mode == InterfaceMode.TV_LEANBACK) "https://www.youtube.com/tv#/history" else "https://m.youtube.com/feed/history"
+            SidebarMenuItem.PLAYLISTS -> if (mode == InterfaceMode.TV_LEANBACK) "https://www.youtube.com/tv#/playlists" else "https://m.youtube.com/feed/playlists"
+            SidebarMenuItem.WATCH_LATER -> if (mode == InterfaceMode.TV_LEANBACK) "https://www.youtube.com/tv#/playlist?list=WL" else "https://m.youtube.com/playlist?list=WL"
+            SidebarMenuItem.LIKED_VIDEOS -> if (mode == InterfaceMode.TV_LEANBACK) "https://www.youtube.com/tv#/playlist?list=LL" else "https://m.youtube.com/playlist?list=LL"
+            SidebarMenuItem.EXPLORE -> if (mode == InterfaceMode.TV_LEANBACK) "https://www.youtube.com/tv#/explore" else "https://m.youtube.com/feed/explore"
+        }
+        _commands.tryEmit(PlayerCommand.LoadUrl(url))
+        _activeSheet.value = ControlSheet.NONE
     }
 
     fun setForceSdr(enabled: Boolean) {
@@ -405,6 +480,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun goHomeUrl() {
+        exitVideoPlayback()
         _commands.tryEmit(PlayerCommand.LoadUrl(uiState.value.settings.interfaceMode.url))
         _activeSheet.value = ControlSheet.NONE
     }

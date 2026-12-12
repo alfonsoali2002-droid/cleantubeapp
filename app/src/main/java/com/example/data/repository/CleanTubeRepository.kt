@@ -7,6 +7,8 @@ import com.example.data.preferences.CleanTubeSettings
 import com.example.data.preferences.InterfaceMode
 import com.example.data.preferences.QualityCap
 import com.example.data.preferences.SettingsDataStore
+import com.example.data.preferences.SidebarMenuItem
+import com.example.data.preferences.VideoAspectRatio
 import kotlinx.coroutines.flow.Flow
 
 class CleanTubeRepository(
@@ -79,6 +81,9 @@ class CleanTubeRepository(
         settingsDataStore.setSponsorBlockEnabled(enabled)
     suspend fun setInterfaceMode(mode: InterfaceMode) = settingsDataStore.setInterfaceMode(mode)
     suspend fun setQualityCap(cap: QualityCap) = settingsDataStore.setQualityCap(cap)
+    suspend fun setAspectRatio(ratio: VideoAspectRatio) = settingsDataStore.setAspectRatio(ratio)
+    suspend fun setSidebarItemVisible(item: SidebarMenuItem, visible: Boolean) =
+        settingsDataStore.setSidebarItemVisible(item, visible)
     suspend fun setForceSdr(enabled: Boolean) = settingsDataStore.setForceSdr(enabled)
     suspend fun setMatchRefreshRate(enabled: Boolean) =
         settingsDataStore.setMatchRefreshRate(enabled)

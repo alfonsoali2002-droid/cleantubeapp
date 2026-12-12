@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
@@ -39,8 +40,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -49,15 +52,28 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.CleanTubeUiState
 import com.example.ui.ControlSheet
+import kotlinx.coroutines.delay
 
 @Composable
 fun CleanTubeHud(
     uiState: CleanTubeUiState,
     onOpenSheet: (ControlSheet) -> Unit,
     onVoiceSearch: () -> Unit,
+    onCycleAspectRatio: () -> Unit,
     onToggleHudPinned: () -> Unit,
+    onSetHudPinned: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isActivelyPlaying = uiState.nowPlaying.videoId.isNotBlank() && uiState.nowPlaying.isPlaying
+
+    // Automatically fade out the floating HUD bar during video playback
+    LaunchedEffect(isActivelyPlaying, uiState.hudPinned, uiState.activeSheet) {
+        if (isActivelyPlaying && uiState.hudPinned && uiState.activeSheet == ControlSheet.NONE) {
+            delay(2500)
+            onSetHudPinned(false)
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -91,11 +107,20 @@ fun CleanTubeHud(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            BrandShieldChip(
-                                uiState = uiState,
-                                onClick = { onOpenSheet(ControlSheet.ENGINE_SETTINGS) },
+                            AnimatedVisibility(
+                                visible = !isActivelyPlaying,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
                                 modifier = Modifier.weight(1f, fill = false)
-                            )
+                            ) {
+                                BrandShieldChip(
+                                    uiState = uiState,
+                                    onClick = { onOpenSheet(ControlSheet.ENGINE_SETTINGS) }
+                                )
+                            }
+                            if (isActivelyPlaying) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
                             CollapseHudButton(onToggleHudPinned = onToggleHudPinned)
                         }
                         Row(
@@ -106,7 +131,8 @@ fun CleanTubeHud(
                             HudActionButtons(
                                 uiState = uiState,
                                 onOpenSheet = onOpenSheet,
-                                onVoiceSearch = onVoiceSearch
+                                onVoiceSearch = onVoiceSearch,
+                                onCycleAspectRatio = onCycleAspectRatio
                             )
                         }
                     }
@@ -118,11 +144,20 @@ fun CleanTubeHud(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        BrandShieldChip(
-                            uiState = uiState,
-                            onClick = { onOpenSheet(ControlSheet.ENGINE_SETTINGS) },
+                        AnimatedVisibility(
+                            visible = !isActivelyPlaying,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
                             modifier = Modifier.weight(1f, fill = false)
-                        )
+                        ) {
+                            BrandShieldChip(
+                                uiState = uiState,
+                                onClick = { onOpenSheet(ControlSheet.ENGINE_SETTINGS) }
+                            )
+                        }
+                        if (isActivelyPlaying) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -130,7 +165,8 @@ fun CleanTubeHud(
                             HudActionButtons(
                                 uiState = uiState,
                                 onOpenSheet = onOpenSheet,
-                                onVoiceSearch = onVoiceSearch
+                                onVoiceSearch = onVoiceSearch,
+                                onCycleAspectRatio = onCycleAspectRatio
                             )
                             CollapseHudButton(onToggleHudPinned = onToggleHudPinned)
                         }
@@ -151,6 +187,7 @@ fun CleanTubeHud(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
+                    .alpha(if (isActivelyPlaying) 0.45f else 1f)
                     .testTag("hud_expand_pill")
             ) {
                 IconButton(onClick = onToggleHudPinned) {
@@ -233,7 +270,8 @@ private fun BrandShieldChip(
 private fun HudActionButtons(
     uiState: CleanTubeUiState,
     onOpenSheet: (ControlSheet) -> Unit,
-    onVoiceSearch: () -> Unit
+    onVoiceSearch: () -> Unit,
+    onCycleAspectRatio: () -> Unit
 ) {
     IconButton(
         onClick = { onOpenSheet(ControlSheet.SEARCH_AND_CONTROLS) },
@@ -258,6 +296,19 @@ private fun HudActionButtons(
             imageVector = Icons.Filled.Mic,
             contentDescription = stringResource(R.string.cd_voice_search),
             tint = MaterialTheme.colorScheme.primary
+        )
+    }
+
+    IconButton(
+        onClick = onCycleAspectRatio,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("hud_aspect_ratio_button")
+    ) {
+        Icon(
+            imageVector = Icons.Filled.AspectRatio,
+            contentDescription = stringResource(R.string.cd_aspect_ratio),
+            tint = MaterialTheme.colorScheme.onSurface
         )
     }
 

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AddToQueue
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -78,6 +80,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -93,6 +96,7 @@ import com.example.data.local.QueueItemEntity
 import com.example.data.local.WatchHistoryEntity
 import com.example.data.preferences.InterfaceMode
 import com.example.data.preferences.QualityCap
+import com.example.data.preferences.SidebarMenuItem
 import com.example.engine.CleanTubeScripts
 import com.example.ui.CleanTubeUiState
 import com.example.ui.ControlSheet
@@ -250,6 +254,10 @@ private fun SearchAndControlsContent(
     onVoiceSearch: () -> Unit,
     onRunJs: (String) -> Unit
 ) {
+    val visibleSidebarItems = SidebarMenuItem.entries.filter {
+        uiState.settings.isSidebarItemVisible(it)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -317,67 +325,126 @@ private fun SearchAndControlsContent(
             }
         }
 
-        // Now Playing Card + Transport
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth()
+        // Now Playing title & transport with transparent title backdrop (no dark/black box behind video titles)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = uiState.nowPlaying.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${uiState.nowPlaying.channel} • ${formatTime(uiState.nowPlaying.positionSeconds)} / ${formatTime(uiState.nowPlaying.durationSeconds)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { viewModel.goHomeUrl() },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Filled.Home, contentDescription = "YouTube TV Home")
+                }
+                IconButton(
+                    onClick = { viewModel.seekBy(-10) },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Filled.FastRewind, contentDescription = "Rewind 10 seconds")
+                }
+                Button(
+                    onClick = { viewModel.togglePlayPause() },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier
+                        .size(52.dp)
+                        .testTag("transport_play_pause")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = stringResource(R.string.cd_play_pause)
+                    )
+                }
+                IconButton(
+                    onClick = { viewModel.seekBy(10) },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Filled.FastForward, contentDescription = "Forward 10 seconds")
+                }
+                IconButton(
+                    onClick = { viewModel.playNextInQueue() },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SkipNext,
+                        contentDescription = stringResource(R.string.cd_next_video)
+                    )
+                }
+            }
+
+            // Player Aspect Ratio button & 1080p-capped Quality selector
+            OutlinedButton(
+                onClick = { viewModel.cycleAspectRatio() },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("aspect_ratio_button")
+            ) {
+                Icon(Icons.Filled.AspectRatio, contentDescription = stringResource(R.string.cd_aspect_ratio))
+                Spacer(Modifier.width(8.dp))
+                Text("${stringResource(R.string.label_aspect_ratio)}: ${uiState.settings.aspectRatio.label}")
+            }
+
+            Text(
+                text = stringResource(R.string.setting_quality_cap),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QualityCap.entries.forEach { cap ->
+                    FilterChip(
+                        selected = uiState.settings.qualityCap == cap,
+                        onClick = { viewModel.setQualityCap(cap) },
+                        label = { Text(qualityLabel(cap), maxLines = 1) },
+                        modifier = Modifier.testTag("player_quality_${cap.name}")
+                    )
+                }
+            }
+        }
+
+        if (visibleSidebarItems.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = uiState.nowPlaying.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${uiState.nowPlaying.channel} • ${formatTime(uiState.nowPlaying.positionSeconds)} / ${formatTime(uiState.nowPlaying.durationSeconds)}",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = stringResource(R.string.setting_sidebar_menu),
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconButton(
-                        onClick = { viewModel.goHomeUrl() },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(Icons.Filled.Home, contentDescription = "YouTube TV Home")
-                    }
-                    IconButton(
-                        onClick = { viewModel.seekBy(-10) },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(Icons.Filled.FastRewind, contentDescription = "Rewind 10 seconds")
-                    }
-                    Button(
-                        onClick = { viewModel.togglePlayPause() },
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier
-                            .size(52.dp)
-                            .testTag("transport_play_pause")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = stringResource(R.string.cd_play_pause)
-                        )
-                    }
-                    IconButton(
-                        onClick = { viewModel.seekBy(10) },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(Icons.Filled.FastForward, contentDescription = "Forward 10 seconds")
-                    }
-                    IconButton(
-                        onClick = { viewModel.playNextInQueue() },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SkipNext,
-                            contentDescription = stringResource(R.string.cd_next_video)
+                    visibleSidebarItems.forEach { item ->
+                        AssistChip(
+                            onClick = { viewModel.navigateToSidebarItem(item) },
+                            label = { Text(item.label, maxLines = 1) },
+                            modifier = Modifier.testTag("quick_sidebar_${item.key}")
                         )
                     }
                 }
@@ -566,8 +633,10 @@ private fun QueueItemCard(
     onPlay: () -> Unit,
     onRemove: () -> Unit
 ) {
+    // Transparent container so video titles never sit inside a dark/black box
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -607,8 +676,10 @@ private fun HistoryItemCard(
         (item.positionSeconds.toFloat() / item.durationSeconds.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
+    // Transparent container so video titles sit cleanly without a dark/black background bar
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -890,20 +961,17 @@ private fun EngineSettingsContent(
             }
         }
 
-        // Quality Cap Selector (Crucial for Android 5-7 hardware!)
+        // Video Quality Selector (Auto by default, capped at 1080p max — no 1440p/4K)
         Text(stringResource(R.string.setting_quality_cap), style = MaterialTheme.typography.titleMedium)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             QualityCap.entries.forEach { cap ->
-                val label = when (cap) {
-                    QualityCap.SMOOTH_720P -> stringResource(R.string.quality_720_smooth)
-                    QualityCap.AUTO_SAFE_1080P -> stringResource(R.string.quality_auto_safe)
-                    QualityCap.ULTRA_4K_60FPS -> stringResource(R.string.quality_4k_60)
-                }
                 FilterChip(
                     selected = s.qualityCap == cap,
                     onClick = { viewModel.setQualityCap(cap) },
-                    label = { Text(label) },
-                    modifier = Modifier.fillMaxWidth()
+                    label = { Text(qualityLabel(cap)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_quality_${cap.name}")
                 )
             }
         }
@@ -936,7 +1004,59 @@ private fun EngineSettingsContent(
             onCheckedChange = { viewModel.setMatchRefreshRate(it) },
             testTag = "toggle_refresh_rate"
         )
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+
+        // Sidebar Menu Customization section
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("sidebar_menu_section"),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.setting_sidebar_menu),
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(
+                text = stringResource(R.string.setting_sidebar_menu_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            SidebarMenuItem.entries.forEach { item ->
+                val visible = s.isSidebarItemVisible(item)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { viewModel.setSidebarItemVisible(item, !visible) }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Switch(
+                        checked = visible,
+                        onCheckedChange = { viewModel.setSidebarItemVisible(item, it) },
+                        modifier = Modifier.testTag("sidebar_toggle_${item.key}")
+                    )
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun qualityLabel(cap: QualityCap): String = when (cap) {
+    QualityCap.AUTO -> stringResource(R.string.quality_auto)
+    QualityCap.HD_1080P -> stringResource(R.string.quality_1080p)
+    QualityCap.HD_720P -> stringResource(R.string.quality_720p)
+    QualityCap.SD_480P -> stringResource(R.string.quality_480p)
+    QualityCap.SD_360P -> stringResource(R.string.quality_360p)
 }
 
 @Composable

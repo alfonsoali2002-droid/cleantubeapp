@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -21,10 +22,58 @@ enum class InterfaceMode(val url: String) {
     MOBILE_CLEAN("https://m.youtube.com")
 }
 
-enum class QualityCap(val maxHeight: Int, val allow60FpsHighRes: Boolean) {
-    AUTO_SAFE_1080P(1080, false),
-    SMOOTH_720P(720, false),
-    ULTRA_4K_60FPS(2160, true)
+/**
+ * Quality options capped at 1080p Full HD (resolutions above 1080p such as 1440p/4K are excluded).
+ * AUTO keeps standard adaptive playback without forcing 1080p by default.
+ */
+enum class QualityCap(
+    val maxHeight: Int,
+    val allow60FpsHighRes: Boolean,
+    val forceHeight: Int?,
+    val ytQualityToken: String?
+) {
+    AUTO(1080, true, null, null),
+    HD_1080P(1080, true, 1080, "hd1080"),
+    HD_720P(720, true, 720, "hd720"),
+    SD_480P(480, false, 480, "large"),
+    SD_360P(360, false, 360, "medium");
+
+    companion object {
+        fun fromStored(raw: String?): QualityCap {
+            return when (raw) {
+                "AUTO", "AUTO_SAFE_1080P", "ULTRA_4K_60FPS" -> AUTO
+                "HD_1080P" -> HD_1080P
+                "HD_720P", "SMOOTH_720P" -> HD_720P
+                "SD_480P" -> SD_480P
+                "SD_360P" -> SD_360P
+                else -> AUTO
+            }
+        }
+    }
+}
+
+enum class VideoAspectRatio(val label: String, val cssMode: String) {
+    FIT("Fit (Original)", "fit"),
+    FILL_STRETCH("Fill / Stretch", "fill"),
+    ZOOM_CROP("Zoom (Crop)", "zoom"),
+    RATIO_16_9("16:9", "16_9"),
+    RATIO_4_3("4:3", "4_3");
+
+    fun next(): VideoAspectRatio {
+        val all = entries
+        return all[(ordinal + 1) % all.size]
+    }
+}
+
+enum class SidebarMenuItem(val key: String, val label: String) {
+    HOME("home", "Home"),
+    SHORTS("shorts", "Shorts"),
+    SUBSCRIPTIONS("subscriptions", "Subscriptions"),
+    HISTORY("history", "History"),
+    PLAYLISTS("playlists", "Playlists"),
+    WATCH_LATER("watch_later", "Watch Later"),
+    LIKED_VIDEOS("liked_videos", "Liked Videos"),
+    EXPLORE("explore", "Explore")
 }
 
 data class CleanTubeSettings(
@@ -32,20 +81,18 @@ data class CleanTubeSettings(
     val sponsorBlockEnabled: Boolean = true,
     val interfaceMode: InterfaceMode = InterfaceMode.TV_LEANBACK,
     val qualityCap: QualityCap = defaultQualityCap(),
+    val aspectRatio: VideoAspectRatio = VideoAspectRatio.FIT,
+    val hiddenSidebarItems: Set<SidebarMenuItem> = emptySet(),
     val forceSdr: Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.O,
     val matchRefreshRate: Boolean = true,
     val phoneRemoteEnabled: Boolean = true,
     val adsBlockedTotal: Int = 0,
     val sponsorsSkippedTotal: Int = 0
 ) {
+    fun isSidebarItemVisible(item: SidebarMenuItem): Boolean = item !in hiddenSidebarItems
+
     companion object {
-        fun defaultQualityCap(): QualityCap {
-            return if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
-                QualityCap.SMOOTH_720P
-            } else {
-                QualityCap.AUTO_SAFE_1080P
-            }
-        }
+        fun defaultQualityCap(): QualityCap = QualityCap.AUTO
     }
 }
 
@@ -55,6 +102,8 @@ class SettingsDataStore(private val context: Context) {
         val SPONSOR_BLOCK = booleanPreferencesKey("sponsor_block_enabled")
         val INTERFACE_MODE = stringPreferencesKey("interface_mode")
         val QUALITY_CAP = stringPreferencesKey("quality_cap")
+        val ASPECT_RATIO = stringPreferencesKey("video_aspect_ratio")
+        val HIDDEN_SIDEBAR_ITEMS = stringSetPreferencesKey("hidden_sidebar_items")
         val FORCE_SDR = booleanPreferencesKey("force_sdr")
         val MATCH_REFRESH_RATE = booleanPreferencesKey("match_refresh_rate")
         val PHONE_REMOTE = booleanPreferencesKey("phone_remote_enabled")
@@ -63,15 +112,21 @@ class SettingsDataStore(private val context: Context) {
     }
 
     val settingsFlow: Flow<CleanTubeSettings> = context.cleanTubeDataStore.data.map { prefs ->
+        val hiddenSet = (prefs[Keys.HIDDEN_SIDEBAR_ITEMS] ?: emptySet())
+            .mapNotNull { key -> SidebarMenuItem.entries.firstOrNull { it.key == key || it.name == key } }
+            .toSet()
+
         CleanTubeSettings(
             adBlockEnabled = prefs[Keys.AD_BLOCK] ?: true,
             sponsorBlockEnabled = prefs[Keys.SPONSOR_BLOCK] ?: true,
             interfaceMode = prefs[Keys.INTERFACE_MODE]?.let {
                 runCatching { InterfaceMode.valueOf(it) }.getOrNull()
             } ?: InterfaceMode.TV_LEANBACK,
-            qualityCap = prefs[Keys.QUALITY_CAP]?.let {
-                runCatching { QualityCap.valueOf(it) }.getOrNull()
-            } ?: CleanTubeSettings.defaultQualityCap(),
+            qualityCap = QualityCap.fromStored(prefs[Keys.QUALITY_CAP]),
+            aspectRatio = prefs[Keys.ASPECT_RATIO]?.let {
+                runCatching { VideoAspectRatio.valueOf(it) }.getOrNull()
+            } ?: VideoAspectRatio.FIT,
+            hiddenSidebarItems = hiddenSet,
             forceSdr = prefs[Keys.FORCE_SDR] ?: (Build.VERSION.SDK_INT < Build.VERSION_CODES.O),
             matchRefreshRate = prefs[Keys.MATCH_REFRESH_RATE] ?: true,
             phoneRemoteEnabled = prefs[Keys.PHONE_REMOTE] ?: true,
@@ -94,6 +149,23 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setQualityCap(cap: QualityCap) {
         context.cleanTubeDataStore.edit { it[Keys.QUALITY_CAP] = cap.name }
+    }
+
+    suspend fun setAspectRatio(ratio: VideoAspectRatio) {
+        context.cleanTubeDataStore.edit { it[Keys.ASPECT_RATIO] = ratio.name }
+    }
+
+    suspend fun setSidebarItemVisible(item: SidebarMenuItem, visible: Boolean) {
+        context.cleanTubeDataStore.edit { prefs ->
+            val current = (prefs[Keys.HIDDEN_SIDEBAR_ITEMS] ?: emptySet()).toMutableSet()
+            if (visible) {
+                current.remove(item.key)
+                current.remove(item.name)
+            } else {
+                current.add(item.key)
+            }
+            prefs[Keys.HIDDEN_SIDEBAR_ITEMS] = current
+        }
     }
 
     suspend fun setForceSdr(enabled: Boolean) {

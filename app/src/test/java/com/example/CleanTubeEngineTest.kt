@@ -14,6 +14,8 @@ import com.example.data.local.WatchHistoryEntity
 import com.example.data.preferences.CleanTubeSettings
 import com.example.data.preferences.InterfaceMode
 import com.example.data.preferences.QualityCap
+import com.example.data.preferences.SidebarMenuItem
+import com.example.data.preferences.VideoAspectRatio
 import com.example.engine.AdBlockFilter
 import com.example.engine.CleanTubeScripts
 import com.example.engine.YouTubeUrlParser
@@ -91,17 +93,45 @@ class CleanTubeEngineTest {
     }
 
     @Test
-    fun `bootstrapScript includes configured adblock sdr and quality cap`() {
+    fun `qualityCap caps at 1080p with auto default and excludes 1440p and 4k`() {
+        assertEquals(QualityCap.AUTO, CleanTubeSettings.defaultQualityCap())
+        assertNull(QualityCap.AUTO.forceHeight)
+        assertTrue(QualityCap.entries.all { it.maxHeight <= 1080 })
+        assertEquals(QualityCap.HD_1080P, QualityCap.entries.first { it.forceHeight == 1080 })
+        assertEquals(QualityCap.AUTO, QualityCap.fromStored("ULTRA_4K_60FPS"))
+    }
+
+    @Test
+    fun `aspectRatio cycles through all five modes in order`() {
+        val fit = VideoAspectRatio.FIT
+        val fill = fit.next()
+        val zoom = fill.next()
+        val r169 = zoom.next()
+        val r43 = r169.next()
+        assertEquals(VideoAspectRatio.FILL_STRETCH, fill)
+        assertEquals(VideoAspectRatio.ZOOM_CROP, zoom)
+        assertEquals(VideoAspectRatio.RATIO_16_9, r169)
+        assertEquals(VideoAspectRatio.RATIO_4_3, r43)
+        assertEquals(VideoAspectRatio.FIT, r43.next())
+    }
+
+    @Test
+    fun `bootstrapScript includes configured adblock sdr quality aspectRatio and hidden sidebar items`() {
         val script = CleanTubeScripts.buildBootstrapScript(
             CleanTubeSettings(
                 adBlockEnabled = true,
                 forceSdr = true,
-                qualityCap = QualityCap.SMOOTH_720P
+                qualityCap = QualityCap.HD_720P,
+                aspectRatio = VideoAspectRatio.ZOOM_CROP,
+                hiddenSidebarItems = setOf(SidebarMenuItem.SHORTS, SidebarMenuItem.WATCH_LATER)
             )
         )
         assertTrue(script.contains("adBlock: true"))
         assertTrue(script.contains("forceSdr: true"))
         assertTrue(script.contains("maxHeight: 720"))
+        assertTrue(script.contains("aspectRatio: 'zoom'"))
+        assertTrue(script.contains("'shorts'"))
+        assertTrue(script.contains("'watch_later'"))
         assertTrue(script.contains("requestMediaKeySystemAccess"))
     }
 
@@ -189,18 +219,25 @@ class CleanTubeEngineTest {
     }
 
     @Test
-    fun `mainActivity launches hud and opens search sheet cleanly`() {
+    fun `mainActivity launches hud cycles aspect ratio and opens controls with quality cap`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("hud_shield_badge").assertIsDisplayed()
+        composeRule.onNodeWithTag("hud_aspect_ratio_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("aspect_ratio_overlay_label").assertIsDisplayed()
+
         composeRule.onNodeWithTag("hud_search_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("aspect_ratio_button").assertExists()
+        composeRule.onNodeWithTag("player_quality_AUTO").assertExists()
+        composeRule.onNodeWithTag("player_quality_HD_1080P").assertExists()
         composeRule.onNodeWithTag("close_sheet_button").performClick()
         composeRule.waitForIdle()
     }
 
     @Test
-    fun `mainActivity opens history remote and engine sheets`() {
+    fun `mainActivity opens history remote and engine settings with sidebar menu section`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("hud_history_button").performClick()
         composeRule.waitForIdle()
@@ -213,6 +250,10 @@ class CleanTubeEngineTest {
         composeRule.onNodeWithTag("tab_engine").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("toggle_ad_block").assertExists()
+        composeRule.onNodeWithTag("sidebar_menu_section").assertExists()
+        composeRule.onNodeWithTag("sidebar_toggle_home").assertExists()
+        composeRule.onNodeWithTag("sidebar_toggle_shorts").assertExists()
+        composeRule.onNodeWithTag("sidebar_toggle_watch_later").assertExists()
 
         composeRule.onNodeWithTag("close_sheet_button").performClick()
         composeRule.waitForIdle()
