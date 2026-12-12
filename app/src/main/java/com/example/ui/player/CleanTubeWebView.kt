@@ -1,10 +1,11 @@
 package com.example.ui.player
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -18,6 +19,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
 import com.example.R
@@ -58,7 +62,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import java.io.ByteArrayInputStream
 
 private const val TV_USER_AGENT =
-    "Mozilla/5.0 (SMART-TV; Linux; Tizen 8.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/7.0 Chrome/130.0.6723.116 TV Safari/537.36"
+    "Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.5735.196 TV Safari/537.36"
 
 private const val AUTH_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 11; SHIELD Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.230 Safari/537.36"
@@ -132,27 +136,51 @@ fun CleanTubeWebView(
     onWebViewAttached: (WebView?) -> Unit,
     onBrowseUrlChanged: (String) -> Unit,
     onVideoChanged: (String) -> Unit,
-    onToggleSettings: () -> Unit,
-    onBackPressed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val latestSettings by rememberUpdatedState(settings)
     val latestOnBrowseUrlChanged by rememberUpdatedState(onBrowseUrlChanged)
     val latestOnVideoChanged by rememberUpdatedState(onVideoChanged)
-    val latestOnToggleSettings by rememberUpdatedState(onToggleSettings)
-    val latestOnBackPressed by rememberUpdatedState(onBackPressed)
 
     var currentPageUrl by remember { mutableStateOf(CleanTubeSettings.YOUTUBE_TV_URL) }
     var loadErrorMessage by remember { mutableStateOf<String?>(null) }
     var rendererDead by remember { mutableStateOf(false) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
+    var pendingAudioRequest by remember { mutableStateOf<PermissionRequest?>(null) }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        val req = pendingAudioRequest
+        pendingAudioRequest = null
+        if (req != null) {
+            if (isGranted) {
+                req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            } else {
+                req.deny()
+            }
+        }
+    }
 
     val webView = remember(context, webViewGeneration) {
         createConfiguredWebView(
             context = context,
             settingsProvider = { latestSettings },
             onVideoChanged = { latestOnVideoChanged(it) },
+            onAudioCapturePermission = { request ->
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                } else {
+                    pendingAudioRequest?.deny()
+                    pendingAudioRequest = request
+                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            },
             onUrlVisited = { url ->
                 if (!url.isNullOrBlank()) {
                     currentPageUrl = url
@@ -169,41 +197,25 @@ fun CleanTubeWebView(
         )
     }
 
-    // Re-focus WebView whenever Settings closes so D-pad remote keys go straight to YouTube TV
     LaunchedEffect(isActiveOnScreen, webView) {
+        webView.isFocusable = isActiveOnScreen
+        webView.isFocusableInTouchMode = isActiveOnScreen
         if (isActiveOnScreen && !webView.hasFocus()) {
             webView.requestFocus()
         }
     }
 
-    // Intercept MENU and BACK keys directly on WebView so YouTube TV JS never steals Back to open/cycle sidebar
     DisposableEffect(webView) {
         onWebViewAttached(webView)
-        webView.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_MENU ||
-                keyCode == KeyEvent.KEYCODE_INFO ||
-                keyCode == KeyEvent.KEYCODE_SETTINGS
-            ) {
-                if (event.action == KeyEvent.ACTION_UP) {
-                    latestOnToggleSettings()
-                }
-                true
-            } else if (keyCode == KeyEvent.KEYCODE_BACK) {
-                if (event.action == KeyEvent.ACTION_UP) {
-                    latestOnBackPressed()
-                }
-                true
-            } else {
-                false
-            }
-        }
         onDispose {
-            webView.setOnKeyListener(null)
+            pendingAudioRequest?.deny()
+            pendingAudioRequest = null
             onWebViewAttached(null)
+            webView.stopLoading()
+            webView.destroy()
         }
     }
 
-    // Live-sync config changes (quality, aspect ratio, end-screen cards, safe decoder)
     LaunchedEffect(
         settings.qualityCap,
         settings.aspectRatio,
@@ -216,7 +228,6 @@ fun CleanTubeWebView(
         }
     }
 
-    // Initial load into YouTube TV
     LaunchedEffect(webView) {
         if (webView.url == null) {
             val initialUrl = currentPageUrl.takeIf { it.isNotBlank() } ?: CleanTubeSettings.YOUTUBE_TV_URL
@@ -226,7 +237,6 @@ fun CleanTubeWebView(
         }
     }
 
-    // Handle explicit ViewModel commands
     LaunchedEffect(commands, webView) {
         commands.collect { cmd ->
             when (cmd) {
@@ -252,13 +262,6 @@ fun CleanTubeWebView(
                     }
                 }
             }
-        }
-    }
-
-    DisposableEffect(webView) {
-        onDispose {
-            webView.stopLoading()
-            webView.destroy()
         }
     }
 
@@ -332,6 +335,7 @@ private fun createConfiguredWebView(
     context: Context,
     settingsProvider: () -> CleanTubeSettings,
     onVideoChanged: (String) -> Unit,
+    onAudioCapturePermission: (PermissionRequest) -> Unit,
     onUrlVisited: (String?) -> Unit,
     onLoadError: (String?) -> Unit,
     onRendererGone: (String) -> Unit
@@ -344,6 +348,9 @@ private fun createConfiguredWebView(
         setBackgroundColor("#090B0F".toColorInt())
         setLayerType(View.LAYER_TYPE_NONE, null)
         setInitialScale(0)
+        isVerticalScrollBarEnabled = false
+        isHorizontalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_NEVER
         isFocusable = true
         isFocusableInTouchMode = true
 
@@ -359,6 +366,7 @@ private fun createConfiguredWebView(
             loadWithOverviewMode = true
             builtInZoomControls = false
             displayZoomControls = false
+            setGeolocationEnabled(false)
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             userAgentString = TV_USER_AGENT
@@ -371,7 +379,13 @@ private fun createConfiguredWebView(
 
         webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest?) {
-                request?.deny()
+                if (request == null) return
+                val resources = request.resources ?: emptyArray()
+                if (resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+                    onAudioCapturePermission(request)
+                } else {
+                    request.deny()
+                }
             }
         }
 

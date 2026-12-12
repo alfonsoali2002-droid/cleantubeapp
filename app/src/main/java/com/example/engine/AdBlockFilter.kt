@@ -20,7 +20,9 @@ object AdBlockFilter {
         "s0.2mdn.net",
         "www.google-analytics.com",
         "ssl.google-analytics.com",
-        "google-analytics.com"
+        "google-analytics.com",
+        "googletagmanager.com",
+        "www.googletagmanager.com"
     )
 
     private val BLOCKED_PATH_MARKERS = listOf(

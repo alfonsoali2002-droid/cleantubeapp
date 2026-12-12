@@ -2,8 +2,10 @@ package com.example
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.webkit.WebView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -32,12 +34,12 @@ class MainActivity : ComponentActivity() {
     private val playerViewModel: PlayerViewModel by viewModels()
     private var attachedWebView: WebView? = null
     private var lastBrowseUrl: String = CleanTubeSettings.YOUTUBE_TV_URL
+    private var lastBackPressTimeMs: Long = 0L
+
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
             if (!handleCleanBackNavigation()) {
-                isEnabled = false
-                onBackPressedDispatcher.onBackPressed()
-                isEnabled = true
+                handleDoubleBackExit()
             }
         }
     }
@@ -56,35 +58,35 @@ class MainActivity : ComponentActivity() {
                 CleanTubeScreen(
                     viewModel = playerViewModel,
                     onWebViewAttached = { attachedWebView = it },
-                    onBrowseUrlChanged = { lastBrowseUrl = it },
-                    onBackPressed = { handleBackOrClose() }
+                    onBrowseUrlChanged = { lastBrowseUrl = it }
                 )
             }
         }
     }
 
-    @SuppressLint("GestureBackNavigation")
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+    @SuppressLint("RestrictedApi", "GestureBackNavigation")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
         if (keyCode == KeyEvent.KEYCODE_MENU ||
             keyCode == KeyEvent.KEYCODE_INFO ||
             keyCode == KeyEvent.KEYCODE_SETTINGS
         ) {
-            playerViewModel.toggleSettings()
+            if (event.action == KeyEvent.ACTION_UP && event.repeatCount == 0) {
+                playerViewModel.toggleSettings()
+            }
             return true
         }
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            return true
-        }
-        return super.onKeyDown(keyCode, event)
-    }
 
-    @SuppressLint("GestureBackNavigation")
-    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
-            handleBackOrClose()
+            if (event.action == KeyEvent.ACTION_UP && event.repeatCount == 0) {
+                if (!handleCleanBackNavigation()) {
+                    handleDoubleBackExit()
+                }
+            }
             return true
         }
-        return super.onKeyUp(keyCode, event)
+
+        return super.dispatchKeyEvent(event)
     }
 
     @Suppress("DEPRECATION")
@@ -92,27 +94,39 @@ class MainActivity : ComponentActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (!handleCleanBackNavigation()) {
+            if (!handleDoubleBackExit()) {
+                return
+            }
             backCallback.isEnabled = false
             super.onBackPressed()
             backCallback.isEnabled = true
         }
     }
 
-    private fun handleBackOrClose() {
-        if (!handleCleanBackNavigation()) {
+    private fun handleDoubleBackExit(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        return if (now - lastBackPressTimeMs <= 2000L) {
+            lastBackPressTimeMs = 0L
             finish()
+            true
+        } else {
+            lastBackPressTimeMs = now
+            Toast.makeText(this, R.string.press_back_again_exit, Toast.LENGTH_SHORT).show()
+            false
         }
     }
 
     /**
      * Direct Back navigation:
      * - Closes settings if open.
-     * - Exits video playback directly to browse/home without triggering YouTube's sidebar or history loops.
-     * - Closes the screen directly when on the main TV home screen.
+     * - If playing a video (URL contains /watch or active playback), exits directly back to YouTube TV browse.
+     * - If on a secondary browse/search/device page, navigates back cleanly instead of trapping in sidebar.
+     * - Returns false when already on the main TV home browse screen so double-Back can exit cleanly.
      */
     private fun handleCleanBackNavigation(): Boolean {
         val state = playerViewModel.uiState.value
         if (state.showSettingsDialog) {
+            lastBackPressTimeMs = 0L
             playerViewModel.closeSettings()
             attachedWebView?.requestFocus()
             return true
@@ -123,6 +137,7 @@ class MainActivity : ComponentActivity() {
         val isWatching = state.activeVideoId.isNotBlank() || isVideoWatchUrl(currentUrl)
 
         if (isWatching) {
+            lastBackPressTimeMs = 0L
             webView.evaluateJavascript(CleanTubeScripts.pauseAndExitPlaybackScript(), null)
             playerViewModel.exitVideoPlayback()
             val historyList = webView.copyBackForwardList()
@@ -152,6 +167,7 @@ class MainActivity : ComponentActivity() {
             return false
         }
 
+        lastBackPressTimeMs = 0L
         if (webView.canGoBack()) {
             val historyList = webView.copyBackForwardList()
             var targetSteps = 0
@@ -188,8 +204,7 @@ class MainActivity : ComponentActivity() {
 fun CleanTubeScreen(
     viewModel: PlayerViewModel,
     onWebViewAttached: (WebView?) -> Unit = {},
-    onBrowseUrlChanged: (String) -> Unit = {},
-    onBackPressed: () -> Unit = {}
+    onBrowseUrlChanged: (String) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -205,8 +220,6 @@ fun CleanTubeScreen(
             onWebViewAttached = onWebViewAttached,
             onBrowseUrlChanged = onBrowseUrlChanged,
             onVideoChanged = { viewModel.onVideoChanged(it) },
-            onToggleSettings = { viewModel.toggleSettings() },
-            onBackPressed = onBackPressed,
             modifier = Modifier.fillMaxSize()
         )
 

@@ -15,8 +15,7 @@ private val Context.cleanTubeDataStore: DataStore<Preferences> by preferencesDat
 )
 
 /**
- * Video quality options capped at 1080p Full HD max.
- * AUTO lets YouTube adapt normally up to 1080p when supported by the device.
+ * Video quality options capped at 1080p Full HD max for low-RAM TV boxes.
  */
 enum class QualityCap(
     val maxHeight: Int,
@@ -55,7 +54,7 @@ data class CleanTubeSettings(
     val qualityCap: QualityCap = QualityCap.AUTO,
     val aspectRatio: VideoAspectRatio = VideoAspectRatio.FIT,
     val rememberAspectRatio: Boolean = true,
-    val showEndScreenCards: Boolean = true,
+    val showEndScreenCards: Boolean = false,
     val safeVideoDecoder: Boolean = true
 ) {
     companion object {
@@ -84,7 +83,7 @@ class SettingsDataStore(private val context: Context) {
             qualityCap = QualityCap.fromStored(prefs[Keys.QUALITY_CAP]),
             aspectRatio = storedRatio,
             rememberAspectRatio = prefs[Keys.REMEMBER_ASPECT_RATIO] ?: true,
-            showEndScreenCards = prefs[Keys.SHOW_END_SCREEN_CARDS] ?: true,
+            showEndScreenCards = prefs[Keys.SHOW_END_SCREEN_CARDS] ?: false,
             safeVideoDecoder = prefs[Keys.SAFE_VIDEO_DECODER] ?: true
         )
     }

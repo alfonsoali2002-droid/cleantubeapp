@@ -1,10 +1,11 @@
 <resources>
     <string name="app_name">CleanTube</string>
     <string name="cd_close">Close</string>
+    <string name="press_back_again_exit">Press Back again to exit CleanTube</string>
     <string name="settings_title">CleanTube TV Settings</string>
     <string name="settings_remote_hint">Press Menu on your TV remote anytime to open settings</string>
     <string name="setting_ad_block">Ad Blocker</string>
-    <string name="setting_ad_block_desc">Skips video ads and hides promoted tiles</string>
+    <string name="setting_ad_block_desc">Skips video ads and strips promoted feed items</string>
     <string name="setting_quality_cap">Max Video Quality</string>
     <string name="quality_auto">Auto (Up to 1080p)</string>
     <string name="quality_1080p">1080p Full HD</string>
@@ -13,12 +14,13 @@
     <string name="quality_360p">360p</string>
     <string name="label_aspect_ratio">Aspect Ratio</string>
     <string name="setting_remember_aspect_ratio">Keep Aspect Ratio Across Videos</string>
-    <string name="setting_remember_aspect_ratio_desc">Keeps your selected video size across videos, resolution changes, and live streams</string>
+    <string name="setting_remember_aspect_ratio_desc">Locks your selected video size across videos, quality switches, and live streams</string>
     <string name="setting_end_screen_cards">Show End-Screen Video Cards</string>
-    <string name="setting_end_screen_cards_desc">Show or hide end-screen cards and suggested overlays near the end of videos</string>
+    <string name="setting_end_screen_cards_desc">Show or hide end-screen recommendation cards near the end of videos</string>
     <string name="setting_safe_decoder">Safe TV Hardware Decoder</string>
-    <string name="setting_safe_decoder_desc">Uses 8-bit hardware codecs and aligned video sizing to prevent green line artifacts</string>
+    <string name="setting_safe_decoder_desc">Uses 8-bit codecs and 16px aligned sizing to prevent green line artifacts</string>
     <string name="section_google_signin">Google Account Sign-In</string>
+    <string name="section_google_signin_note">Optional: Use a secondary Google account rather than your primary account when linking via google.com/device.</string>
     <string name="action_open_device_signin">Sign In via google.com/device</string>
     <string name="action_return_tv">Return to YouTube TV</string>
     <string name="action_switch_account">Reset Sign-In Session</string>

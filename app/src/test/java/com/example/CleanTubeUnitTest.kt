@@ -85,10 +85,10 @@ class CleanTubeUnitTest {
     }
 
     @Test
-    fun `bootstrapScript is ES5 safe and configures 1080p cap safe decoder aspect ratio and endscreen cards`() {
+    fun `bootstrapScript is strictly ES5 safe and configures XHR fetch ad stripping 1080p cap safe decoder and endscreen hiding`() {
         val defaults = CleanTubeSettings()
         assertTrue(defaults.rememberAspectRatio)
-        assertTrue(defaults.showEndScreenCards)
+        assertFalse(defaults.showEndScreenCards)
         assertTrue(defaults.safeVideoDecoder)
 
         val script = CleanTubeScripts.buildBootstrapScript(
@@ -107,14 +107,32 @@ class CleanTubeUnitTest {
         assertTrue(script.contains("showEndScreenCards: false"))
         assertTrue(script.contains("safeDecoder: true"))
         assertTrue(script.contains("snapEven"))
+        assertTrue(script.contains("XMLHttpRequest.prototype.open"))
+        assertTrue(script.contains("window.fetch"))
+        assertTrue(script.contains("adPlacements"))
+        assertTrue(script.contains("playerAds"))
+        assertTrue(script.contains("adSlots"))
+        assertTrue(script.contains("adSlotRenderer"))
         assertTrue(script.contains("applyEndScreenVisibility"))
         assertTrue(script.contains("cleantube-endscreen-css"))
         assertTrue(script.contains(".ytp-ce-element"))
         assertTrue(script.contains("ytlr-endscreen-renderer"))
         assertTrue(script.contains("background: transparent !important"))
+        assertTrue(script.contains("transition-duration: 0.001ms !important"))
+
+        // Strict ES5 checks for Android 6.0 (API 23) WebView compatibility
+        assertFalse(script.contains("=>"))
+        assertFalse(script.contains("const "))
+        assertFalse(script.contains("let "))
+        assertFalse(script.contains("?."))
         assertFalse(script.contains("Object.assign"))
         assertFalse(script.contains(".endsWith("))
-        assertTrue(CleanTubeScripts.pauseAndExitPlaybackScript().contains("v.pause()"))
-        assertTrue(CleanTubeScripts.blurSidebarAndFocusContentScript().contains("ytlr-browse-renderer"))
+
+        val pauseScript = CleanTubeScripts.pauseAndExitPlaybackScript()
+        val blurScript = CleanTubeScripts.blurSidebarAndFocusContentScript()
+        assertTrue(pauseScript.contains("v.pause()"))
+        assertFalse(pauseScript.contains("=>"))
+        assertTrue(blurScript.contains("ytlr-browse-renderer"))
+        assertFalse(blurScript.contains("=>"))
     }
 }

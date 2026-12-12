@@ -41,7 +41,8 @@ class CleanTubeEngineTest {
         composeRule.onNodeWithTag("tv_settings_screen").assertDoesNotExist()
 
         composeRule.activityRule.scenario.onActivity { activity ->
-            activity.onKeyDown(KeyEvent.KEYCODE_MENU, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU))
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU))
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MENU))
         }
         composeRule.waitForIdle()
 
@@ -50,11 +51,12 @@ class CleanTubeEngineTest {
         composeRule.onNodeWithTag("settings_quality_HD_1080P").assertExists()
         composeRule.onNodeWithTag("settings_aspect_FILL_STRETCH").assertExists()
         composeRule.onNodeWithTag("toggle_remember_aspect_ratio").assertIsOn()
-        composeRule.onNodeWithTag("toggle_end_screen_cards").assertIsOn()
+        composeRule.onNodeWithTag("toggle_end_screen_cards").assertIsOff()
         composeRule.onNodeWithTag("toggle_end_screen_cards").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("toggle_end_screen_cards").assertIsOff()
+        composeRule.onNodeWithTag("toggle_end_screen_cards").assertIsOn()
 
+        composeRule.onNodeWithTag("signin_secondary_note").assertExists()
         composeRule.onNodeWithTag("signin_device_button").assertExists()
         composeRule.onNodeWithTag("reset_auth_button").assertExists()
 

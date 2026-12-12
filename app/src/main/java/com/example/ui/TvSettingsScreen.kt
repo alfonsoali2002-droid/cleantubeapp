@@ -32,9 +32,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -61,6 +65,11 @@ fun TvSettingsScreen(
     onResetSignIn: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val initialFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        initialFocusRequester.requestFocus()
+    }
+
     BackHandler(onBack = onDismiss)
 
     Surface(
@@ -113,6 +122,7 @@ fun TvSettingsScreen(
                     onClick = onDismiss,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .focusRequester(initialFocusRequester)
                         .testTag("close_settings_button")
                 ) {
                     Icon(
@@ -201,6 +211,12 @@ fun TvSettingsScreen(
             Text(
                 text = stringResource(R.string.section_google_signin),
                 style = MaterialTheme.typography.titleMedium
+            )
+            Text(
+                text = stringResource(R.string.section_google_signin_note),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("signin_secondary_note")
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
