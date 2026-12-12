@@ -1,8 +1,10 @@
-name: Build APK
+name: Build YourTube Android TV APKs
 
 on:
   workflow_dispatch:
   push:
+    branches: [ "main" ]
+  pull_request:
     branches: [ "main" ]
 
 jobs:
@@ -18,26 +20,73 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Generate temporary debug keystore
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare debug & release keystores
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          if [ ! -f my-upload-key.jks ]; then
+            keytool -genkeypair -v \
+              -keystore my-upload-key.jks \
+              -storepass "${{ secrets.STORE_PASSWORD || 'yourtube_ci_pass' }}" \
+              -alias upload \
+              -keypass "${{ secrets.KEY_PASSWORD || 'yourtube_ci_pass' }}" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=YourTube CI,O=YourTube,C=US"
+          fi
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Run Unit Tests
+        run: ./gradlew :app:testDebugUnitTest
 
-      - name: Upload APK artifact
+      - name: Build Split & Universal Debug APKs (ARM32, ARM64, Universal)
+        run: ./gradlew -PsplitAbi=true assembleDebug
+
+      - name: Build Split & Universal Release APKs (ARM32, ARM64, Universal)
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || 'yourtube_ci_pass' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'yourtube_ci_pass' }}
+        run: ./gradlew -PsplitAbi=true assembleRelease
+
+      - name: Upload ARM32 Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: CleanTube-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: YourTube-arm32-debug-apk
+          path: app/build/outputs/apk/debug/*armeabi-v7a*.apk
+
+      - name: Upload ARM64 Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: YourTube-arm64-debug-apk
+          path: app/build/outputs/apk/debug/*arm64-v8a*.apk
+
+      - name: Upload Universal Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: YourTube-universal-debug-apk
+          path: app/build/outputs/apk/debug/*universal*.apk
+
+      - name: Upload Release APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: YourTube-release-apks
+          path: app/build/outputs/apk/release/*.apk

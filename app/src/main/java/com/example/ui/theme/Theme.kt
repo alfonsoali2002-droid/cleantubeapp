@@ -1,87 +1,95 @@
 package com.example.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.preferences.UiScaleMode
 
-private val CleanTubeDarkScheme = darkColorScheme(
-    primary = CrimsonElectric,
-    onPrimary = Color.White,
-    primaryContainer = CrimsonContainer,
-    onPrimaryContainer = CrimsonSoft,
-    secondary = MintShield,
-    onSecondary = ObsidianVoid,
-    secondaryContainer = MintContainer,
-    onSecondaryContainer = MintShield,
-    tertiary = AmberGuard,
-    onTertiary = ObsidianVoid,
-    tertiaryContainer = AmberContainer,
-    onTertiaryContainer = AmberGuard,
-    background = ObsidianVoid,
-    onBackground = TextPrimary,
-    surface = ObsidianSurface,
-    onSurface = TextPrimary,
-    surfaceVariant = ObsidianElevated,
-    onSurfaceVariant = TextSecondary,
-    outline = ObsidianCardBorder,
-    outlineVariant = TextMuted
+data class TvLayoutMetrics(
+    val cardWidth: Dp = 256.dp,
+    val horizontalPadding: Dp = 28.dp,
+    val gridColumns: Int = 3,
+    val isLowRam: Boolean = false
 )
 
-private val CleanTubeLightScheme = lightColorScheme(
-    primary = CrimsonElectric,
+val LocalTvMetrics = staticCompositionLocalOf { TvLayoutMetrics() }
+
+private val YourTubeTvDarkScheme = darkColorScheme(
+    primary = YtTvRed,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFD9DF),
-    onPrimaryContainer = Color(0xFF4A0013),
-    secondary = Color(0xFF007A52),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFB7F4D8),
-    onSecondaryContainer = Color(0xFF002114),
-    tertiary = Color(0xFF9A6000),
-    onTertiary = Color.White,
-    background = LightBackground,
-    onBackground = LightTextPrimary,
-    surface = LightSurface,
-    onSurface = LightTextPrimary,
-    surfaceVariant = LightSurfaceVariant,
-    onSurfaceVariant = LightTextSecondary,
-    outline = Color(0xFFCFD6E6)
+    primaryContainer = YtTvRedContainer,
+    onPrimaryContainer = Color.White,
+    secondary = YtTvInfoBlue,
+    onSecondary = Color.Black,
+    secondaryContainer = YtTvChipSurface,
+    onSecondaryContainer = YtTvTextPrimary,
+    tertiary = YtTvSponsorGreen,
+    onTertiary = Color.Black,
+    background = YtTvBackground,
+    onBackground = YtTvTextPrimary,
+    surface = YtTvRailSurface,
+    onSurface = YtTvTextPrimary,
+    surfaceVariant = YtTvCardSurface,
+    onSurfaceVariant = YtTvTextSecondary,
+    outline = YtTvDivider,
+    outlineVariant = YtTvTextMuted
 )
 
-val CleanTubeShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+val YourTubeShapes = Shapes(
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(24.dp)
 )
 
 @Composable
-fun CleanTubeTheme(
-    darkTheme: Boolean = true,
-    dynamicColor: Boolean = false,
+fun YourTubeTheme(
+    availableWidthDp: Int = 960,
+    uiScaleMode: UiScaleMode = UiScaleMode.AUTO,
+    isLowRam: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> CleanTubeDarkScheme
-        else -> CleanTubeLightScheme
+    val effectiveCompact = when (uiScaleMode) {
+        UiScaleMode.HD_720 -> true
+        UiScaleMode.FHD_1080 -> false
+        UiScaleMode.UHD_4K -> false
+        UiScaleMode.AUTO -> availableWidthDp < 840
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = CleanTubeTypography,
-        shapes = CleanTubeShapes,
-        content = content
-    )
+    val metrics = when {
+        uiScaleMode == UiScaleMode.UHD_4K || (!effectiveCompact && availableWidthDp >= 1200) -> TvLayoutMetrics(
+            cardWidth = 280.dp,
+            horizontalPadding = 36.dp,
+            gridColumns = 4,
+            isLowRam = isLowRam
+        )
+        effectiveCompact -> TvLayoutMetrics(
+            cardWidth = 216.dp,
+            horizontalPadding = 20.dp,
+            gridColumns = 3,
+            isLowRam = isLowRam
+        )
+        else -> TvLayoutMetrics(
+            cardWidth = 248.dp,
+            horizontalPadding = 28.dp,
+            gridColumns = 3,
+            isLowRam = isLowRam
+        )
+    }
+
+    CompositionLocalProvider(LocalTvMetrics provides metrics) {
+        MaterialTheme(
+            colorScheme = YourTubeTvDarkScheme,
+            typography = YourTubeTypography,
+            shapes = YourTubeShapes,
+            content = content
+        )
+    }
 }

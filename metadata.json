@@ -1,6 +1,6 @@
 {
-  "name": "CleanTube",
-  "description": "Ad-free YouTube TV and clean web player for Android 5+ devices with SponsorBlock, local watch history, voice search, and Wi-Fi phone remote.",
+  "name": "YourTube",
+  "description": "Lightweight YouTube TV experience for Android TV boxes (Android 6.0+) with YouTube Data API v3, Google OAuth 2.0 Device Sign-In, ExoPlayer 2.18.7, SponsorBlock, and local watch history.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

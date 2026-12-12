@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.CleanTube" parent="android:Theme.DeviceDefault.NoActionBar">
-        <item name="android:windowBackground">@color/obsidian_bg</item>
+    <style name="Theme.YourTube" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/yt_tv_background</item>
     </style>
 </resources>

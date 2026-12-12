@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="obsidian_bg">#FF090B0F</color>
+    <color name="yt_tv_background">#FF0F0F0F</color>
+    <color name="yt_tv_surface">#FF181818</color>
+    <color name="yt_tv_red">#FFFF0033</color>
 </resources>

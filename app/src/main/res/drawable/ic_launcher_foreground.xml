@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/cleantube_icon_1796986073682"
+        android:drawable="@drawable/yourtube_icon_1797093210041"
         android:gravity="center" />
 </layer-list>
