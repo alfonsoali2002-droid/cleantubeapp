@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -45,6 +46,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.Coil
+import coil.ImageLoader
 import com.example.data.preferences.InterfaceMode
 import com.example.ui.ControlSheet
 import com.example.ui.PlayerViewModel
@@ -52,6 +55,7 @@ import com.example.ui.components.CleanTubeHud
 import com.example.ui.player.CleanTubeWebView
 import com.example.ui.sheets.CleanTubeOverlayContainer
 import com.example.ui.theme.CleanTubeTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -59,6 +63,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Coil.setImageLoader(
+            ImageLoader.Builder(applicationContext)
+                .dispatcher(Dispatchers.IO)
+                .crossfade(false)
+                .build()
+        )
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -172,20 +182,21 @@ fun CleanTubeScreen(viewModel: PlayerViewModel) {
                 onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
             )
 
-            // Brief on-screen label shown whenever the video Aspect Ratio changes
+            // Brief on-screen label shown whenever the video Aspect Ratio changes (lightweight fade, zero shadow)
             AnimatedVisibility(
                 visible = uiState.aspectRatioOverlayLabel != null,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = fadeIn(animationSpec = tween(150)),
+                exit = fadeOut(animationSpec = tween(150)),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(16.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
-                    tonalElevation = 8.dp,
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
                     modifier = Modifier.testTag("aspect_ratio_overlay_label")
                 ) {
                     Row(

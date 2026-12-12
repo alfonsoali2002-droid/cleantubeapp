@@ -20,6 +20,7 @@ import com.example.engine.YouTubeUrlParser
 import com.example.remote.PhoneRemoteServer
 import com.example.remote.RemoteCommand
 import com.example.remote.RemoteStatusSnapshot
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -30,6 +31,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -68,6 +71,7 @@ sealed interface PlayerCommand {
 data class CleanTubeUiState(
     val settings: CleanTubeSettings = CleanTubeSettings(),
     val history: List<WatchHistoryEntity> = emptyList(),
+    val filteredHistory: List<WatchHistoryEntity> = emptyList(),
     val queue: List<QueueItemEntity> = emptyList(),
     val nowPlaying: NowPlayingState = NowPlayingState(),
     val remoteServer: RemoteServerState = RemoteServerState(),
@@ -100,35 +104,96 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private var currentSponsorSegments: List<SponsorSegment> = emptyList()
     private var loadedSponsorVideoId: String = ""
+    private var lastRefreshRateVideoId: String = ""
+    private var lastAspectResetVideoId: String = ""
     private var skippedSegmentKeys = mutableSetOf<String>()
     private var aspectOverlayClearJob: Job? = null
 
-    val uiState: StateFlow<CleanTubeUiState> = combine(
-        repository.settings,
+    // Filter watch history off the main UI thread so scrolling/filtering never stutters audio
+    private val filteredHistoryFlow = combine(
         repository.watchHistory,
+        _historyFilter
+    ) { history, filter ->
+        val f = filter.trim()
+        val filtered = if (f.isEmpty()) {
+            history
+        } else {
+            history.filter {
+                it.title.contains(f, ignoreCase = true) ||
+                    it.channelName.contains(f, ignoreCase = true)
+            }
+        }
+        history to filtered
+    }.flowOn(Dispatchers.Default)
+
+    private data class PlaybackDataSlice(
+        val settings: CleanTubeSettings,
+        val history: List<WatchHistoryEntity>,
+        val filteredHistory: List<WatchHistoryEntity>,
+        val queue: List<QueueItemEntity>,
+        val nowPlaying: NowPlayingState,
+        val remoteServer: RemoteServerState
+    )
+
+    private data class OverlayControlsSlice(
+        val activeSheet: ControlSheet,
+        val searchQuery: String,
+        val historyFilter: String,
+        val hudPinned: Boolean,
+        val statusBanner: String?
+    )
+
+    private val playbackDataFlow = combine(
+        repository.settings,
+        filteredHistoryFlow,
         repository.queue,
         _nowPlaying,
-        _remoteServer,
+        _remoteServer
+    ) { settings, historyPair, queue, nowPlaying, remoteServer ->
+        PlaybackDataSlice(
+            settings = settings,
+            history = historyPair.first,
+            filteredHistory = historyPair.second,
+            queue = queue,
+            nowPlaying = nowPlaying,
+            remoteServer = remoteServer
+        )
+    }
+
+    private val overlayControlsFlow = combine(
         _activeSheet,
         _searchQuery,
         _historyFilter,
         _hudPinned,
-        _statusBanner,
+        _statusBanner
+    ) { activeSheet, searchQuery, historyFilter, hudPinned, statusBanner ->
+        OverlayControlsSlice(
+            activeSheet = activeSheet,
+            searchQuery = searchQuery,
+            historyFilter = historyFilter,
+            hudPinned = hudPinned,
+            statusBanner = statusBanner
+        )
+    }
+
+    val uiState: StateFlow<CleanTubeUiState> = combine(
+        playbackDataFlow,
+        overlayControlsFlow,
         _aspectRatioOverlayLabel
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
+    ) { data, controls, aspectRatioOverlayLabel ->
         CleanTubeUiState(
-            settings = values[0] as CleanTubeSettings,
-            history = values[1] as List<WatchHistoryEntity>,
-            queue = values[2] as List<QueueItemEntity>,
-            nowPlaying = values[3] as NowPlayingState,
-            remoteServer = values[4] as RemoteServerState,
-            activeSheet = values[5] as ControlSheet,
-            searchQuery = values[6] as String,
-            historyFilter = values[7] as String,
-            hudPinned = values[8] as Boolean,
-            statusBanner = values[9] as String?,
-            aspectRatioOverlayLabel = values[10] as String?
+            settings = data.settings,
+            history = data.history,
+            filteredHistory = data.filteredHistory,
+            queue = data.queue,
+            nowPlaying = data.nowPlaying,
+            remoteServer = data.remoteServer,
+            activeSheet = controls.activeSheet,
+            searchQuery = controls.searchQuery,
+            historyFilter = controls.historyFilter,
+            hudPinned = controls.hudPinned,
+            statusBanner = controls.statusBanner,
+            aspectRatioOverlayLabel = aspectRatioOverlayLabel
         )
     }.stateIn(
         scope = viewModelScope,
@@ -164,7 +229,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            val initial = repository.settings.first()
+            if (!initial.rememberAspectRatio && initial.aspectRatio != VideoAspectRatio.FIT) {
+                repository.setAspectRatio(VideoAspectRatio.FIT)
+            }
             repository.settings
                 .map { it.phoneRemoteEnabled }
                 .distinctUntilChanged()
@@ -222,7 +291,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         if (videoId != null) {
             if (enqueueInsteadOfPlay) {
-                viewModelScope.launch {
+                viewModelScope.launch(Dispatchers.IO) {
                     repository.enqueueVideo(videoId = videoId, addedBy = "Search")
                     _statusBanner.value = "Added video to Up Next queue"
                 }
@@ -241,7 +310,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         resumeFromHistory: Boolean = true,
         explicitResumeSeconds: Long? = null
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val resumeSec = explicitResumeSeconds ?: if (resumeFromHistory) {
                 repository.getHistoryItem(videoId)?.positionSeconds ?: 0L
             } else {
@@ -272,7 +341,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playNextInQueue() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val next = repository.popNextQueuedVideo()
             if (next != null) {
                 playVideoById(next.videoId, resumeFromHistory = false)
@@ -283,22 +352,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun removeFromQueue(id: Long) {
-        viewModelScope.launch { repository.removeFromQueue(id) }
+        viewModelScope.launch(Dispatchers.IO) { repository.removeFromQueue(id) }
     }
 
     fun deleteHistoryItem(videoId: String) {
-        viewModelScope.launch { repository.deleteHistoryItem(videoId) }
+        viewModelScope.launch(Dispatchers.IO) { repository.deleteHistoryItem(videoId) }
     }
 
     fun clearHistory() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.clearHistory()
             _statusBanner.value = "Local watch history cleared"
         }
     }
 
     fun onAdBlockedFromEngine(count: Int) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.incrementAdsBlocked(count.coerceAtLeast(1))
         }
     }
@@ -322,7 +391,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
 
         if (videoId.isNotBlank() && positionSeconds > 0) {
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
                 repository.recordWatchProgress(
                     videoId = videoId,
                     title = title,
@@ -333,12 +402,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        // Load SponsorBlock segments once per video
+        // Load SponsorBlock segments once per video off main thread
         if (videoId.isNotBlank() && videoId != loadedSponsorVideoId && uiState.value.settings.sponsorBlockEnabled) {
             loadedSponsorVideoId = videoId
             skippedSegmentKeys.clear()
             currentSponsorSegments = emptyList()
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
                 currentSponsorSegments = sponsorBlockClient.fetchSkipSegments(videoId)
             }
         }
@@ -355,13 +424,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 skippedSegmentKeys.add(key)
                 _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.seekToSecondsScript(match.endSeconds)))
                 _statusBanner.value = "Skipped ${match.category} segment"
-                viewModelScope.launch { repository.incrementSponsorsSkipped(1) }
+                viewModelScope.launch(Dispatchers.IO) { repository.incrementSponsorsSkipped(1) }
             }
         }
 
-        // Match refresh rate on Android 5+ when playback starts
-        if (isPlaying && uiState.value.settings.matchRefreshRate) {
+        // Match refresh rate on Android 5+ once when playback starts for a video
+        if (isPlaying && videoId.isNotBlank() && videoId != lastRefreshRateVideoId && uiState.value.settings.matchRefreshRate) {
+            lastRefreshRateVideoId = videoId
             _commands.tryEmit(PlayerCommand.UpdateRefreshRate(60f, true))
+        }
+
+        // Only reset aspect ratio between videos if "Keep Full-Screen Aspect Ratio" is turned off
+        if (videoId.isNotBlank() && videoId != lastAspectResetVideoId) {
+            lastAspectResetVideoId = videoId
+            val currentSettings = uiState.value.settings
+            if (!currentSettings.rememberAspectRatio && currentSettings.aspectRatio != VideoAspectRatio.FIT) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    repository.setAspectRatio(VideoAspectRatio.FIT)
+                    val updated = currentSettings.copy(aspectRatio = VideoAspectRatio.FIT)
+                    _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.buildBootstrapScript(updated)))
+                }
+            }
         }
 
         if (isEnded) {
@@ -370,7 +453,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onVideoEndedFromEngine() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val next = repository.popNextQueuedVideo()
             if (next != null) {
                 playVideoById(next.videoId, resumeFromHistory = false)
@@ -380,35 +463,52 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     // Engine & UI Settings actions
     fun setAdBlockEnabled(enabled: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.setAdBlockEnabled(enabled)
             _commands.tryEmit(PlayerCommand.Reload)
         }
     }
 
     fun setSponsorBlockEnabled(enabled: Boolean) {
-        viewModelScope.launch { repository.setSponsorBlockEnabled(enabled) }
+        viewModelScope.launch(Dispatchers.IO) { repository.setSponsorBlockEnabled(enabled) }
     }
 
     fun setInterfaceMode(mode: InterfaceMode) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.setInterfaceMode(mode)
             _commands.tryEmit(PlayerCommand.LoadUrl(mode.url))
         }
     }
 
     fun setQualityCap(cap: QualityCap) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.setQualityCap(cap)
             val updated = uiState.value.settings.copy(qualityCap = cap)
             _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.buildBootstrapScript(updated)))
             _statusBanner.value = when (cap) {
                 QualityCap.AUTO -> "Quality set to Auto (1080p max)"
-                QualityCap.HD_1080P -> "Quality set to 1080p Full HD"
-                QualityCap.HD_720P -> "Quality capped at 720p HD"
-                QualityCap.SD_480P -> "Quality capped at 480p"
-                QualityCap.SD_360P -> "Quality capped at 360p"
+                QualityCap.HD_1080P -> "Quality locked to 1080p Full HD"
+                QualityCap.HD_720P -> "Quality locked to 720p HD"
+                QualityCap.SD_480P -> "Quality locked to 480p"
+                QualityCap.SD_360P -> "Quality locked to 360p"
             }
+        }
+    }
+
+    fun setAudioSyncOffsetMs(offsetMs: Int) {
+        val snapped = CleanTubeSettings.clampAndSnapAudioSyncMs(offsetMs)
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.setAudioSyncOffsetMs(snapped)
+            val updated = uiState.value.settings.copy(audioSyncOffsetMs = snapped)
+            _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.buildBootstrapScript(updated)))
+        }
+    }
+
+    fun setLockLiveQuality(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.setLockLiveQuality(enabled)
+            val updated = uiState.value.settings.copy(lockLiveQuality = enabled)
+            _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.buildBootstrapScript(updated)))
         }
     }
 
@@ -418,11 +518,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setAspectRatio(ratio: VideoAspectRatio) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.setAspectRatio(ratio)
             val updated = uiState.value.settings.copy(aspectRatio = ratio)
             _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.buildBootstrapScript(updated)))
             showAspectRatioLabel(ratio.label)
+        }
+    }
+
+    fun setRememberAspectRatio(remember: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.setRememberAspectRatio(remember)
+            val updated = uiState.value.settings.copy(rememberAspectRatio = remember)
+            _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.buildBootstrapScript(updated)))
+        }
+    }
+
+    fun setShowEndScreenCards(show: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.setShowEndScreenCards(show)
+            val updated = uiState.value.settings.copy(showEndScreenCards = show)
+            _commands.tryEmit(PlayerCommand.RunJs(CleanTubeScripts.buildBootstrapScript(updated)))
         }
     }
 
@@ -436,7 +552,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setSidebarItemVisible(item: SidebarMenuItem, visible: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.setSidebarItemVisible(item, visible)
             val currentHidden = uiState.value.settings.hiddenSidebarItems.toMutableSet()
             if (visible) currentHidden.remove(item) else currentHidden.add(item)
@@ -462,21 +578,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setForceSdr(enabled: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.setForceSdr(enabled)
             _commands.tryEmit(PlayerCommand.Reload)
         }
     }
 
     fun setMatchRefreshRate(enabled: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.setMatchRefreshRate(enabled)
             _commands.tryEmit(PlayerCommand.UpdateRefreshRate(if (enabled) 60f else 0f, enabled))
         }
     }
 
     fun setPhoneRemoteEnabled(enabled: Boolean) {
-        viewModelScope.launch { repository.setPhoneRemoteEnabled(enabled) }
+        viewModelScope.launch(Dispatchers.IO) { repository.setPhoneRemoteEnabled(enabled) }
     }
 
     fun goHomeUrl() {
@@ -492,7 +608,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             is RemoteCommand.Enqueue -> {
                 val vid = YouTubeUrlParser.extractVideoId(cmd.input)
                 if (vid != null) {
-                    viewModelScope.launch {
+                    viewModelScope.launch(Dispatchers.IO) {
                         repository.enqueueVideo(vid, addedBy = "Phone Remote")
                         _statusBanner.value = "Phone Remote queued video"
                     }

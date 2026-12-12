@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlin.math.roundToInt
 
 private val Context.cleanTubeDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "cleantube_settings"
@@ -82,7 +83,11 @@ data class CleanTubeSettings(
     val interfaceMode: InterfaceMode = InterfaceMode.TV_LEANBACK,
     val qualityCap: QualityCap = defaultQualityCap(),
     val aspectRatio: VideoAspectRatio = VideoAspectRatio.FIT,
+    val rememberAspectRatio: Boolean = true,
+    val showEndScreenCards: Boolean = true,
     val hiddenSidebarItems: Set<SidebarMenuItem> = emptySet(),
+    val audioSyncOffsetMs: Int = 0,
+    val lockLiveQuality: Boolean = true,
     val forceSdr: Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.O,
     val matchRefreshRate: Boolean = true,
     val phoneRemoteEnabled: Boolean = true,
@@ -92,6 +97,16 @@ data class CleanTubeSettings(
     fun isSidebarItemVisible(item: SidebarMenuItem): Boolean = item !in hiddenSidebarItems
 
     companion object {
+        const val AUDIO_SYNC_MIN_MS = -500
+        const val AUDIO_SYNC_MAX_MS = 500
+        const val AUDIO_SYNC_STEP_MS = 25
+
+        fun clampAndSnapAudioSyncMs(rawMs: Int): Int {
+            val clamped = rawMs.coerceIn(AUDIO_SYNC_MIN_MS, AUDIO_SYNC_MAX_MS)
+            return ((clamped.toFloat() / AUDIO_SYNC_STEP_MS).roundToInt() * AUDIO_SYNC_STEP_MS)
+                .coerceIn(AUDIO_SYNC_MIN_MS, AUDIO_SYNC_MAX_MS)
+        }
+
         fun defaultQualityCap(): QualityCap = QualityCap.AUTO
     }
 }
@@ -103,7 +118,11 @@ class SettingsDataStore(private val context: Context) {
         val INTERFACE_MODE = stringPreferencesKey("interface_mode")
         val QUALITY_CAP = stringPreferencesKey("quality_cap")
         val ASPECT_RATIO = stringPreferencesKey("video_aspect_ratio")
+        val REMEMBER_ASPECT_RATIO = booleanPreferencesKey("remember_aspect_ratio")
+        val SHOW_END_SCREEN_CARDS = booleanPreferencesKey("show_end_screen_cards")
         val HIDDEN_SIDEBAR_ITEMS = stringSetPreferencesKey("hidden_sidebar_items")
+        val AUDIO_SYNC_OFFSET_MS = intPreferencesKey("audio_sync_offset_ms")
+        val LOCK_LIVE_QUALITY = booleanPreferencesKey("lock_live_quality")
         val FORCE_SDR = booleanPreferencesKey("force_sdr")
         val MATCH_REFRESH_RATE = booleanPreferencesKey("match_refresh_rate")
         val PHONE_REMOTE = booleanPreferencesKey("phone_remote_enabled")
@@ -116,6 +135,11 @@ class SettingsDataStore(private val context: Context) {
             .mapNotNull { key -> SidebarMenuItem.entries.firstOrNull { it.key == key || it.name == key } }
             .toSet()
 
+        val rememberAspect = prefs[Keys.REMEMBER_ASPECT_RATIO] ?: true
+        val storedRatio = prefs[Keys.ASPECT_RATIO]?.let {
+            runCatching { VideoAspectRatio.valueOf(it) }.getOrNull()
+        } ?: VideoAspectRatio.FIT
+
         CleanTubeSettings(
             adBlockEnabled = prefs[Keys.AD_BLOCK] ?: true,
             sponsorBlockEnabled = prefs[Keys.SPONSOR_BLOCK] ?: true,
@@ -123,10 +147,14 @@ class SettingsDataStore(private val context: Context) {
                 runCatching { InterfaceMode.valueOf(it) }.getOrNull()
             } ?: InterfaceMode.TV_LEANBACK,
             qualityCap = QualityCap.fromStored(prefs[Keys.QUALITY_CAP]),
-            aspectRatio = prefs[Keys.ASPECT_RATIO]?.let {
-                runCatching { VideoAspectRatio.valueOf(it) }.getOrNull()
-            } ?: VideoAspectRatio.FIT,
+            aspectRatio = storedRatio,
+            rememberAspectRatio = rememberAspect,
+            showEndScreenCards = prefs[Keys.SHOW_END_SCREEN_CARDS] ?: true,
             hiddenSidebarItems = hiddenSet,
+            audioSyncOffsetMs = CleanTubeSettings.clampAndSnapAudioSyncMs(
+                prefs[Keys.AUDIO_SYNC_OFFSET_MS] ?: 0
+            ),
+            lockLiveQuality = prefs[Keys.LOCK_LIVE_QUALITY] ?: true,
             forceSdr = prefs[Keys.FORCE_SDR] ?: (Build.VERSION.SDK_INT < Build.VERSION_CODES.O),
             matchRefreshRate = prefs[Keys.MATCH_REFRESH_RATE] ?: true,
             phoneRemoteEnabled = prefs[Keys.PHONE_REMOTE] ?: true,
@@ -155,6 +183,14 @@ class SettingsDataStore(private val context: Context) {
         context.cleanTubeDataStore.edit { it[Keys.ASPECT_RATIO] = ratio.name }
     }
 
+    suspend fun setRememberAspectRatio(remember: Boolean) {
+        context.cleanTubeDataStore.edit { it[Keys.REMEMBER_ASPECT_RATIO] = remember }
+    }
+
+    suspend fun setShowEndScreenCards(show: Boolean) {
+        context.cleanTubeDataStore.edit { it[Keys.SHOW_END_SCREEN_CARDS] = show }
+    }
+
     suspend fun setSidebarItemVisible(item: SidebarMenuItem, visible: Boolean) {
         context.cleanTubeDataStore.edit { prefs ->
             val current = (prefs[Keys.HIDDEN_SIDEBAR_ITEMS] ?: emptySet()).toMutableSet()
@@ -166,6 +202,15 @@ class SettingsDataStore(private val context: Context) {
             }
             prefs[Keys.HIDDEN_SIDEBAR_ITEMS] = current
         }
+    }
+
+    suspend fun setAudioSyncOffsetMs(offsetMs: Int) {
+        val snapped = CleanTubeSettings.clampAndSnapAudioSyncMs(offsetMs)
+        context.cleanTubeDataStore.edit { it[Keys.AUDIO_SYNC_OFFSET_MS] = snapped }
+    }
+
+    suspend fun setLockLiveQuality(enabled: Boolean) {
+        context.cleanTubeDataStore.edit { it[Keys.LOCK_LIVE_QUALITY] = enabled }
     }
 
     suspend fun setForceSdr(enabled: Boolean) {

@@ -3,10 +3,12 @@ package com.example.ui.player
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.os.Build
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -157,8 +159,10 @@ fun CleanTubeWebView(
     var loadProgress by remember { mutableIntStateOf(0) }
     var hasLoadedOnce by remember { mutableStateOf(false) }
     var loadErrorMessage by remember { mutableStateOf<String?>(null) }
+    var rendererDead by remember { mutableStateOf(false) }
+    var webViewGeneration by remember { mutableIntStateOf(0) }
 
-    val webView = remember(context) {
+    val webView = remember(context, webViewGeneration) {
         createConfiguredWebView(
             context = context,
             settingsProvider = { latestSettings },
@@ -179,7 +183,11 @@ fun CleanTubeWebView(
                     }
                 }
             },
-            onLoadError = { message -> loadErrorMessage = message }
+            onLoadError = { message -> loadErrorMessage = message },
+            onRendererGone = { message ->
+                rendererDead = true
+                loadErrorMessage = message
+            }
         )
     }
 
@@ -254,8 +262,16 @@ fun CleanTubeWebView(
         }
     }
 
-    // Live-sync config changes (quality, aspect ratio, sidebar items) into WebView
-    LaunchedEffect(settings.qualityCap, settings.aspectRatio, settings.hiddenSidebarItems) {
+    // Live-sync config changes (quality, aspect ratio, end-screen cards, sidebar items, audio sync, live lock) into WebView
+    LaunchedEffect(
+        settings.qualityCap,
+        settings.aspectRatio,
+        settings.rememberAspectRatio,
+        settings.showEndScreenCards,
+        settings.hiddenSidebarItems,
+        settings.audioSyncOffsetMs,
+        settings.lockLiveQuality
+    ) {
         if (webView.url != null) {
             webView.evaluateJavascript(CleanTubeScripts.buildBootstrapScript(settings), null)
         }
@@ -268,7 +284,8 @@ fun CleanTubeWebView(
                 InterfaceMode.TV_LEANBACK -> TV_USER_AGENT
                 InterfaceMode.MOBILE_CLEAN -> MOBILE_USER_AGENT
             }
-            webView.loadUrl(settings.interfaceMode.url)
+            val initialUrl = currentPageUrl.takeIf { it.isNotBlank() } ?: settings.interfaceMode.url
+            webView.loadUrl(initialUrl)
         }
         kotlinx.coroutines.delay(5000)
         hasLoadedOnce = true
@@ -306,10 +323,12 @@ fun CleanTubeWebView(
     }
 
     Box(modifier = modifier) {
-        AndroidView(
-            factory = { webView },
-            modifier = Modifier.fillMaxSize()
-        )
+        androidx.compose.runtime.key(webViewGeneration) {
+            AndroidView(
+                factory = { webView },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         AnimatedVisibility(
             visible = !hasLoadedOnce && loadErrorMessage == null,
@@ -402,7 +421,12 @@ fun CleanTubeWebView(
                         Button(
                             onClick = {
                                 loadErrorMessage = null
-                                webView.reload()
+                                if (rendererDead) {
+                                    rendererDead = false
+                                    webViewGeneration++
+                                } else {
+                                    webView.reload()
+                                }
                             }
                         ) {
                             Text("Retry")
@@ -433,7 +457,8 @@ private fun createConfiguredWebView(
     onVideoEnded: (String) -> Unit,
     onProgressChanged: (Int) -> Unit,
     onUrlVisited: (String?) -> Unit,
-    onLoadError: (String?) -> Unit
+    onLoadError: (String?) -> Unit,
+    onRendererGone: (String) -> Unit
 ): WebView {
     return WebView(context).apply {
         layoutParams = ViewGroup.LayoutParams(
@@ -510,6 +535,10 @@ private fun createConfiguredWebView(
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 onUrlVisited(url)
+                view?.evaluateJavascript(
+                    CleanTubeScripts.buildBootstrapScript(settingsProvider()),
+                    null
+                )
             }
 
             override fun onPageStarted(
@@ -558,11 +587,30 @@ private fun createConfiguredWebView(
                 failingUrl: String?
             ) {
                 super.onReceivedError(view, errorCode, description, failingUrl)
-                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M &&
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M &&
                     (failingUrl == null || failingUrl == view?.url)
                 ) {
                     onLoadError(description ?: "Check your internet connection and try again.")
                 }
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?
+            ): Boolean {
+                val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    detail?.didCrash() ?: false
+                } else {
+                    false
+                }
+                onRendererGone(
+                    if (crashed) {
+                        "Video renderer restarted. Tap Retry to reload playback."
+                    } else {
+                        "Video renderer was reclaimed by the system. Tap Retry to continue."
+                    }
+                )
+                return true
             }
         }
     }

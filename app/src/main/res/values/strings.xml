@@ -44,6 +44,15 @@
     <string name="setting_sidebar_menu_desc">Choose which navigation items appear in the sidebar</string>
     <string name="cd_aspect_ratio">Switch video aspect ratio</string>
     <string name="label_aspect_ratio">Aspect Ratio</string>
+    <string name="section_playback_settings">Playback Settings</string>
+    <string name="setting_remember_aspect_ratio">Keep Full-Screen Aspect Ratio</string>
+    <string name="setting_remember_aspect_ratio_desc">Remembers your chosen aspect ratio across all videos, resolution changes, and live streams</string>
+    <string name="setting_end_screen_cards">Show End-Screen Video Cards</string>
+    <string name="setting_end_screen_cards_desc">Show or hide end-screen cards and suggested video overlays near the end of videos</string>
+    <string name="setting_audio_sync">Audio Sync / Delay</string>
+    <string name="setting_audio_sync_desc">Fine-tune lip-sync offset (-500ms to +500ms in 25ms steps)</string>
+    <string name="setting_live_quality_lock">Lock Live Stream Quality</string>
+    <string name="setting_live_quality_lock_desc">Keeps selected 720p/1080p locked on live streams with a steady buffer</string>
     <string name="setting_force_sdr">Force SDR Playback</string>
     <string name="setting_force_sdr_desc">Prevents HDR frame drops and color glitches in WebView</string>
     <string name="setting_refresh_rate">Match Display Refresh Rate</string>

@@ -13,11 +13,18 @@ object RefreshRateHelper {
         val params = window.attributes
 
         if (!enabled || targetFps <= 0f) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            var changed = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && params.preferredDisplayModeId != 0) {
                 params.preferredDisplayModeId = 0
+                changed = true
             }
-            params.preferredRefreshRate = 0f
-            window.attributes = params
+            if (params.preferredRefreshRate != 0f) {
+                params.preferredRefreshRate = 0f
+                changed = true
+            }
+            if (changed) {
+                window.attributes = params
+            }
             return
         }
 
@@ -41,15 +48,19 @@ object RefreshRateHelper {
                     if (isMultiple) diff * 0.25f else diff
                 }
                 if (bestMode != null) {
-                    params.preferredDisplayModeId = bestMode.modeId
-                    window.attributes = params
+                    if (params.preferredDisplayModeId != bestMode.modeId) {
+                        params.preferredDisplayModeId = bestMode.modeId
+                        window.attributes = params
+                    }
                     return
                 }
             }
         }
 
         // Android 5.0 - 5.1 (API 21-22) fallback
-        params.preferredRefreshRate = targetFps
-        window.attributes = params
+        if (params.preferredRefreshRate != targetFps) {
+            params.preferredRefreshRate = targetFps
+            window.attributes = params
+        }
     }
 }

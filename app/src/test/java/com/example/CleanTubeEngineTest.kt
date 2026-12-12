@@ -249,6 +249,12 @@ class CleanTubeEngineTest {
 
         composeRule.onNodeWithTag("tab_engine").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("toggle_live_quality_lock").assertExists()
+        composeRule.onNodeWithTag("settings_aspect_FILL_STRETCH").assertExists()
+        composeRule.onNodeWithTag("toggle_remember_aspect_ratio").assertExists()
+        composeRule.onNodeWithTag("toggle_end_screen_cards").assertExists()
+        composeRule.onNodeWithTag("audio_sync_slider").assertExists()
+        composeRule.onNodeWithTag("audio_sync_value").assertExists()
         composeRule.onNodeWithTag("toggle_ad_block").assertExists()
         composeRule.onNodeWithTag("sidebar_menu_section").assertExists()
         composeRule.onNodeWithTag("sidebar_toggle_home").assertExists()

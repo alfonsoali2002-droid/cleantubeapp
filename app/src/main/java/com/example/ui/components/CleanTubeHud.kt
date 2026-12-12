@@ -1,10 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -84,15 +83,16 @@ fun CleanTubeHud(
 
         AnimatedVisibility(
             visible = uiState.hudPinned,
-            enter = fadeIn() + slideInVertically { -it / 2 },
-            exit = fadeOut() + slideOutVertically { -it / 2 },
+            enter = fadeIn(animationSpec = tween(150)),
+            exit = fadeOut(animationSpec = tween(150)),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                tonalElevation = 6.dp,
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (isCompactWidth) {
@@ -109,8 +109,8 @@ fun CleanTubeHud(
                         ) {
                             AnimatedVisibility(
                                 visible = !isActivelyPlaying,
-                                enter = fadeIn(),
-                                exit = fadeOut(),
+                                enter = fadeIn(animationSpec = tween(150)),
+                                exit = fadeOut(animationSpec = tween(150)),
                                 modifier = Modifier.weight(1f, fill = false)
                             ) {
                                 BrandShieldChip(
@@ -146,8 +146,8 @@ fun CleanTubeHud(
                     ) {
                         AnimatedVisibility(
                             visible = !isActivelyPlaying,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
+                            enter = fadeIn(animationSpec = tween(150)),
+                            exit = fadeOut(animationSpec = tween(150)),
                             modifier = Modifier.weight(1f, fill = false)
                         ) {
                             BrandShieldChip(
@@ -177,17 +177,19 @@ fun CleanTubeHud(
 
         AnimatedVisibility(
             visible = !uiState.hudPinned,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(animationSpec = tween(150)),
+            exit = fadeOut(animationSpec = tween(150)),
             modifier = Modifier.align(Alignment.TopEnd)
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .alpha(if (isActivelyPlaying) 0.45f else 1f)
+                    .alpha(if (isActivelyPlaying) 0.55f else 1f)
                     .testTag("hud_expand_pill")
             ) {
                 IconButton(onClick = onToggleHudPinned) {

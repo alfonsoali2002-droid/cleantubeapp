@@ -39,6 +39,16 @@ class CleanTubeUnitTest {
     }
 
     @Test
+    fun `audioSyncOffset clamps to -500 to +500ms and snaps to 25ms steps`() {
+        assertEquals(0, CleanTubeSettings().audioSyncOffsetMs)
+        assertEquals(-500, CleanTubeSettings.clampAndSnapAudioSyncMs(-900))
+        assertEquals(500, CleanTubeSettings.clampAndSnapAudioSyncMs(820))
+        assertEquals(125, CleanTubeSettings.clampAndSnapAudioSyncMs(118))
+        assertEquals(-75, CleanTubeSettings.clampAndSnapAudioSyncMs(-70))
+        assertEquals(25, CleanTubeSettings.clampAndSnapAudioSyncMs(20))
+    }
+
+    @Test
     fun `sidebarMenuItem visibility toggles cleanly on CleanTubeSettings`() {
         val defaultSettings = CleanTubeSettings()
         assertTrue(SidebarMenuItem.entries.all { defaultSettings.isSidebarItemVisible(it) })
@@ -53,20 +63,43 @@ class CleanTubeUnitTest {
     }
 
     @Test
-    fun `bootstrapScript configures transparent titles aspectRatio 1080p cap and sidebar hiding`() {
+    fun `bootstrapScript configures sync engine hardware codecs buffer live quality lock aspect ratio and endscreen cards`() {
+        val defaultSettings = CleanTubeSettings()
+        assertTrue(defaultSettings.rememberAspectRatio)
+        assertTrue(defaultSettings.showEndScreenCards)
+
         val script = CleanTubeScripts.buildBootstrapScript(
             CleanTubeSettings(
                 adBlockEnabled = true,
                 forceSdr = true,
-                qualityCap = QualityCap.AUTO,
+                qualityCap = QualityCap.HD_1080P,
                 aspectRatio = VideoAspectRatio.RATIO_16_9,
+                rememberAspectRatio = true,
+                showEndScreenCards = false,
+                audioSyncOffsetMs = -150,
+                lockLiveQuality = true,
                 hiddenSidebarItems = setOf(SidebarMenuItem.SHORTS, SidebarMenuItem.WATCH_LATER)
             )
         )
         assertTrue(script.contains("maxHeight: 1080"))
-        assertTrue(script.contains("forceHeight: null"))
+        assertTrue(script.contains("ytQualityToken: 'hd1080'"))
         assertTrue(script.contains("aspectRatio: '16_9'"))
+        assertTrue(script.contains("rememberAspectRatio: true"))
+        assertTrue(script.contains("showEndScreenCards: false"))
+        assertTrue(script.contains("applyEndScreenVisibility"))
+        assertTrue(script.contains("cleantube-endscreen-css"))
+        assertTrue(script.contains(".ytp-ce-element"))
+        assertTrue(script.contains("ytlr-endscreen-renderer"))
+        assertTrue(script.contains("object-fit: contain"))
+        assertTrue(script.contains("audioSyncOffsetMs: -150"))
+        assertTrue(script.contains("lockLiveQuality: true"))
+        assertTrue(script.contains("audioBufferMarginSeconds: 8"))
         assertTrue(script.contains("background: transparent !important"))
+        assertTrue(script.contains("content-visibility: auto"))
+        assertTrue(script.contains("backdrop-filter: none !important"))
+        assertTrue(script.contains("addSourceBuffer"))
+        assertTrue(script.contains("syncVideoFramesToAudioClock"))
+        assertTrue(script.contains("maintainLiveBufferAndQuality"))
         assertTrue(script.contains("'shorts'"))
         assertTrue(script.contains("'watch_later'"))
         assertTrue(CleanTubeScripts.pauseAndExitPlaybackScript().contains("v.pause()"))

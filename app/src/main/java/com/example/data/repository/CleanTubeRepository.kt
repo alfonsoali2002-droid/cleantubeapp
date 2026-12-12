@@ -82,8 +82,16 @@ class CleanTubeRepository(
     suspend fun setInterfaceMode(mode: InterfaceMode) = settingsDataStore.setInterfaceMode(mode)
     suspend fun setQualityCap(cap: QualityCap) = settingsDataStore.setQualityCap(cap)
     suspend fun setAspectRatio(ratio: VideoAspectRatio) = settingsDataStore.setAspectRatio(ratio)
+    suspend fun setRememberAspectRatio(remember: Boolean) =
+        settingsDataStore.setRememberAspectRatio(remember)
+    suspend fun setShowEndScreenCards(show: Boolean) =
+        settingsDataStore.setShowEndScreenCards(show)
     suspend fun setSidebarItemVisible(item: SidebarMenuItem, visible: Boolean) =
         settingsDataStore.setSidebarItemVisible(item, visible)
+    suspend fun setAudioSyncOffsetMs(offsetMs: Int) =
+        settingsDataStore.setAudioSyncOffsetMs(offsetMs)
+    suspend fun setLockLiveQuality(enabled: Boolean) =
+        settingsDataStore.setLockLiveQuality(enabled)
     suspend fun setForceSdr(enabled: Boolean) = settingsDataStore.setForceSdr(enabled)
     suspend fun setMatchRefreshRate(enabled: Boolean) =
         settingsDataStore.setMatchRefreshRate(enabled)

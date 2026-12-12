@@ -70,6 +70,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -83,6 +84,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -91,16 +93,20 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.QueueItemEntity
 import com.example.data.local.WatchHistoryEntity
+import com.example.data.preferences.CleanTubeSettings
 import com.example.data.preferences.InterfaceMode
 import com.example.data.preferences.QualityCap
 import com.example.data.preferences.SidebarMenuItem
+import com.example.data.preferences.VideoAspectRatio
 import com.example.engine.CleanTubeScripts
 import com.example.ui.CleanTubeUiState
 import com.example.ui.ControlSheet
 import com.example.ui.PlayerViewModel
+import kotlin.math.roundToInt
 
 @Composable
 fun CleanTubeOverlayContainer(
@@ -117,7 +123,7 @@ fun CleanTubeOverlayContainer(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.78f))
+            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.85f))
             .clickable(onClick = { viewModel.closeSheet() })
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .navigationBarsPadding()
@@ -125,10 +131,11 @@ fun CleanTubeOverlayContainer(
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            tonalElevation = 10.dp,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 640.dp)
@@ -512,11 +519,7 @@ private fun HistoryAndQueueContent(
     uiState: CleanTubeUiState,
     viewModel: PlayerViewModel
 ) {
-    val filteredHistory = uiState.history.filter {
-        val f = uiState.historyFilter.trim()
-        f.isEmpty() || it.title.contains(f, ignoreCase = true) ||
-            it.channelName.contains(f, ignoreCase = true)
-    }
+    val filteredHistory = uiState.filteredHistory
 
     LazyColumn(
         modifier = Modifier
@@ -527,24 +530,30 @@ private fun HistoryAndQueueContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (uiState.queue.isNotEmpty()) {
-            item {
+            item(contentType = "section_header") {
                 Text(
                     text = "${stringResource(R.string.queue_title)} (${uiState.queue.size})",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.secondary
                 )
             }
-            items(uiState.queue, key = { "q_${it.id}" }) { qItem ->
+            items(
+                items = uiState.queue,
+                key = { "q_${it.id}" },
+                contentType = { "queue_item" }
+            ) { qItem ->
                 QueueItemCard(
                     item = qItem,
                     onPlay = { viewModel.playVideoById(qItem.videoId, resumeFromHistory = false) },
                     onRemove = { viewModel.removeFromQueue(qItem.id) }
                 )
             }
-            item { HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)) }
+            item(contentType = "divider") {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+            }
         }
 
-        item {
+        item(contentType = "history_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -616,7 +625,11 @@ private fun HistoryAndQueueContent(
                 }
             }
         } else {
-            items(filteredHistory, key = { it.videoId }) { entry ->
+            items(
+                items = filteredHistory,
+                key = { it.videoId },
+                contentType = { "history_item" }
+            ) { entry ->
                 HistoryItemCard(
                     item = entry,
                     onResume = { viewModel.playVideoById(entry.videoId, explicitResumeSeconds = entry.positionSeconds) },
@@ -633,6 +646,7 @@ private fun QueueItemCard(
     onPlay: () -> Unit,
     onRemove: () -> Unit
 ) {
+    val context = LocalContext.current
     // Transparent container so video titles never sit inside a dark/black box
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -648,7 +662,11 @@ private fun QueueItemCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             AsyncImage(
-                model = item.thumbnailUrl,
+                model = ImageRequest.Builder(context)
+                    .data(item.thumbnailUrl)
+                    .size(176, 104)
+                    .crossfade(false)
+                    .build(),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -672,6 +690,7 @@ private fun HistoryItemCard(
     onResume: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val context = LocalContext.current
     val progress = if (item.durationSeconds > 0) {
         (item.positionSeconds.toFloat() / item.durationSeconds.toFloat()).coerceIn(0f, 1f)
     } else 0f
@@ -697,7 +716,11 @@ private fun HistoryItemCard(
                     .clip(RoundedCornerShape(10.dp))
             ) {
                 AsyncImage(
-                    model = item.thumbnailUrl,
+                    model = ImageRequest.Builder(context)
+                        .data(item.thumbnailUrl)
+                        .size(208, 120)
+                        .crossfade(false)
+                        .build(),
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -961,6 +984,14 @@ private fun EngineSettingsContent(
             }
         }
 
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+
+        Text(
+            text = stringResource(R.string.section_playback_settings),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary
+        )
+
         // Video Quality Selector (Auto by default, capped at 1080p max — no 1440p/4K)
         Text(stringResource(R.string.setting_quality_cap), style = MaterialTheme.typography.titleMedium)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -974,6 +1005,105 @@ private fun EngineSettingsContent(
                         .testTag("settings_quality_${cap.name}")
                 )
             }
+        }
+
+        SettingToggleRow(
+            title = stringResource(R.string.setting_live_quality_lock),
+            subtitle = stringResource(R.string.setting_live_quality_lock_desc),
+            checked = s.lockLiveQuality,
+            onCheckedChange = { viewModel.setLockLiveQuality(it) },
+            testTag = "toggle_live_quality_lock"
+        )
+
+        // Consistent full-screen video sizing & Aspect Ratio preference
+        Text(stringResource(R.string.label_aspect_ratio), style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            VideoAspectRatio.entries.forEach { ratio ->
+                FilterChip(
+                    selected = s.aspectRatio == ratio,
+                    onClick = { viewModel.setAspectRatio(ratio) },
+                    label = { Text(ratio.label, maxLines = 1) },
+                    modifier = Modifier.testTag("settings_aspect_${ratio.name}")
+                )
+            }
+        }
+
+        SettingToggleRow(
+            title = stringResource(R.string.setting_remember_aspect_ratio),
+            subtitle = stringResource(R.string.setting_remember_aspect_ratio_desc),
+            checked = s.rememberAspectRatio,
+            onCheckedChange = { viewModel.setRememberAspectRatio(it) },
+            testTag = "toggle_remember_aspect_ratio"
+        )
+
+        SettingToggleRow(
+            title = stringResource(R.string.setting_end_screen_cards),
+            subtitle = stringResource(R.string.setting_end_screen_cards_desc),
+            checked = s.showEndScreenCards,
+            onCheckedChange = { viewModel.setShowEndScreenCards(it) },
+            testTag = "toggle_end_screen_cards"
+        )
+
+        // Audio Sync / Delay slider (-500ms to +500ms in 25ms steps)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.setting_audio_sync),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = stringResource(R.string.setting_audio_sync_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val sign = if (s.audioSyncOffsetMs > 0) "+" else ""
+                    Text(
+                        text = "$sign${s.audioSyncOffsetMs} ms",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.testTag("audio_sync_value")
+                    )
+                    if (s.audioSyncOffsetMs != 0) {
+                        TextButton(
+                            onClick = { viewModel.setAudioSyncOffsetMs(0) },
+                            modifier = Modifier.testTag("audio_sync_reset")
+                        ) {
+                            Text("Reset")
+                        }
+                    }
+                }
+            }
+            Slider(
+                value = s.audioSyncOffsetMs.toFloat(),
+                onValueChange = { raw ->
+                    val snapped = ((raw / CleanTubeSettings.AUDIO_SYNC_STEP_MS).roundToInt() *
+                        CleanTubeSettings.AUDIO_SYNC_STEP_MS)
+                    viewModel.setAudioSyncOffsetMs(snapped)
+                },
+                valueRange = CleanTubeSettings.AUDIO_SYNC_MIN_MS.toFloat()..CleanTubeSettings.AUDIO_SYNC_MAX_MS.toFloat(),
+                steps = 39,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("audio_sync_slider")
+            )
         }
 
         SettingToggleRow(
