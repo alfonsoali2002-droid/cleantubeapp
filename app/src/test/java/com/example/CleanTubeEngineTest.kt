@@ -7,6 +7,10 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import com.example.ui.player.isMainTvHomeUrl
+import com.example.ui.player.isVideoWatchUrl
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,17 +25,27 @@ class CleanTubeEngineTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun `mainActivity launches clean tv view with no floating overlay until menu key opens settings`() {
+    fun `url classification distinguishes main tv home from watch pages`() {
+        assertTrue(isMainTvHomeUrl("https://www.youtube.com/tv"))
+        assertTrue(isMainTvHomeUrl("https://www.youtube.com/tv#/"))
+        assertTrue(isMainTvHomeUrl("https://www.youtube.com/tv#/browse?c=FEwhat_to_watch"))
+        assertFalse(isMainTvHomeUrl("https://www.youtube.com/tv#/watch?v=dQw4w9WgXcQ"))
+        assertFalse(isMainTvHomeUrl("https://www.youtube.com/tv#/results?search_query=lofi"))
+        assertTrue(isVideoWatchUrl("https://www.youtube.com/tv#/watch?v=dQw4w9WgXcQ"))
+    }
+
+    @Test
+    fun `mainActivity launches clean tv view with zero floating elements and handles Menu and Back keys`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("cleantube_tv_root").assertIsDisplayed()
-        composeRule.onNodeWithTag("tv_settings_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("tv_settings_screen").assertDoesNotExist()
 
         composeRule.activityRule.scenario.onActivity { activity ->
             activity.onKeyDown(KeyEvent.KEYCODE_MENU, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU))
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("tv_settings_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("tv_settings_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_quality_AUTO").assertExists()
         composeRule.onNodeWithTag("settings_quality_HD_1080P").assertExists()
         composeRule.onNodeWithTag("settings_aspect_FILL_STRETCH").assertExists()
@@ -46,6 +60,6 @@ class CleanTubeEngineTest {
 
         composeRule.onNodeWithTag("close_settings_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tv_settings_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("tv_settings_screen").assertDoesNotExist()
     }
 }

@@ -18,7 +18,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,12 +63,26 @@ private const val TV_USER_AGENT =
 private const val AUTH_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 11; SHIELD Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.230 Safari/537.36"
 
-private fun isVideoWatchUrl(url: String?): Boolean {
+fun isVideoWatchUrl(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
     return url.contains("/watch") || url.contains("v=") || url.contains("/shorts/")
 }
 
-private fun isGoogleAuthOrDeviceUrl(url: String?): Boolean {
+fun isMainTvHomeUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return true
+    val uri = runCatching { url.toUri() }.getOrNull() ?: return false
+    val host = uri.host?.lowercase().orEmpty()
+    if (!host.contains("youtube.com")) return false
+    val path = uri.encodedPath?.trimEnd('/').orEmpty()
+    if (path != "/tv") return false
+    val frag = uri.fragment?.trim().orEmpty()
+    return frag.isEmpty() ||
+        frag == "/" ||
+        frag.startsWith("/?") ||
+        frag.contains("FEwhat_to_watch")
+}
+
+fun isGoogleAuthOrDeviceUrl(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
     val uri = runCatching { url.toUri() }.getOrNull() ?: return false
     val host = uri.host?.lowercase().orEmpty()
@@ -94,6 +107,13 @@ private fun isAllowedInAppHost(host: String): Boolean {
         h.contains("googleusercontent.com")
 }
 
+fun applyUserAgentForUrl(webView: WebView, url: String?) {
+    val targetUa = if (isGoogleAuthOrDeviceUrl(url)) AUTH_USER_AGENT else TV_USER_AGENT
+    if (webView.settings.userAgentString != targetUa) {
+        webView.settings.userAgentString = targetUa
+    }
+}
+
 private class CleanTubeJsBridge(
     private val onVideoChangedCallback: (String) -> Unit
 ) {
@@ -108,22 +128,21 @@ private class CleanTubeJsBridge(
 fun CleanTubeWebView(
     settings: CleanTubeSettings,
     commands: SharedFlow<PlayerCommand>,
-    enableBackNavigation: Boolean,
-    activeVideoId: String,
+    isActiveOnScreen: Boolean,
+    onWebViewAttached: (WebView?) -> Unit,
+    onBrowseUrlChanged: (String) -> Unit,
     onVideoChanged: (String) -> Unit,
-    onExitVideoPlayback: () -> Unit,
     onToggleSettings: () -> Unit,
+    onBackPressed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val latestSettings by rememberUpdatedState(settings)
-    val latestEnableBack by rememberUpdatedState(enableBackNavigation)
-    val latestActiveVideoId by rememberUpdatedState(activeVideoId)
+    val latestOnBrowseUrlChanged by rememberUpdatedState(onBrowseUrlChanged)
     val latestOnVideoChanged by rememberUpdatedState(onVideoChanged)
-    val latestOnExitVideoPlayback by rememberUpdatedState(onExitVideoPlayback)
     val latestOnToggleSettings by rememberUpdatedState(onToggleSettings)
+    val latestOnBackPressed by rememberUpdatedState(onBackPressed)
 
-    var lastBrowseUrl by remember { mutableStateOf(CleanTubeSettings.YOUTUBE_TV_URL) }
     var currentPageUrl by remember { mutableStateOf(CleanTubeSettings.YOUTUBE_TV_URL) }
     var loadErrorMessage by remember { mutableStateOf<String?>(null) }
     var rendererDead by remember { mutableStateOf(false) }
@@ -138,7 +157,7 @@ fun CleanTubeWebView(
                 if (!url.isNullOrBlank()) {
                     currentPageUrl = url
                     if (!isVideoWatchUrl(url) && !isGoogleAuthOrDeviceUrl(url)) {
-                        lastBrowseUrl = url
+                        latestOnBrowseUrlChanged(url)
                     }
                 }
             },
@@ -150,59 +169,16 @@ fun CleanTubeWebView(
         )
     }
 
-    val canNavigateBackCleanly = {
-        val current = webView.url ?: currentPageUrl
-        latestActiveVideoId.isNotBlank() ||
-            isVideoWatchUrl(current) ||
-            isGoogleAuthOrDeviceUrl(current) ||
-            webView.canGoBack()
-    }
-
-    val performCleanBack: () -> Unit = {
-        val current = webView.url ?: currentPageUrl
-        if (latestActiveVideoId.isNotBlank() || isVideoWatchUrl(current)) {
-            webView.evaluateJavascript(CleanTubeScripts.pauseAndExitPlaybackScript(), null)
-            latestOnExitVideoPlayback()
-            val historyList = webView.copyBackForwardList()
-            var targetSteps = 0
-            for (idx in historyList.currentIndex - 1 downTo 0) {
-                val itemUrl = historyList.getItemAtIndex(idx).url
-                if (!isVideoWatchUrl(itemUrl)) {
-                    targetSteps = idx - historyList.currentIndex
-                    break
-                }
-            }
-            if (targetSteps < 0 && webView.canGoBackOrForward(targetSteps)) {
-                webView.goBackOrForward(targetSteps)
-            } else {
-                val fallback = lastBrowseUrl.takeIf { !isVideoWatchUrl(it) }
-                    ?: CleanTubeSettings.YOUTUBE_TV_URL
-                applyUserAgentForUrl(webView, fallback)
-                webView.loadUrl(fallback)
-            }
-            webView.postDelayed({
-                webView.evaluateJavascript(CleanTubeScripts.blurSidebarAndFocusContentScript(), null)
-            }, 220L)
-        } else if (webView.canGoBack()) {
-            webView.goBack()
-            webView.postDelayed({
-                webView.evaluateJavascript(CleanTubeScripts.blurSidebarAndFocusContentScript(), null)
-            }, 220L)
-        } else if (isGoogleAuthOrDeviceUrl(current)) {
-            applyUserAgentForUrl(webView, CleanTubeSettings.YOUTUBE_TV_URL)
-            webView.loadUrl(CleanTubeSettings.YOUTUBE_TV_URL)
-        }
-    }
-
-    // Re-focus WebView whenever Settings dialog closes so D-pad remote keys go straight to YouTube TV
-    LaunchedEffect(enableBackNavigation, webView) {
-        if (enableBackNavigation && !webView.hasFocus()) {
+    // Re-focus WebView whenever Settings closes so D-pad remote keys go straight to YouTube TV
+    LaunchedEffect(isActiveOnScreen, webView) {
+        if (isActiveOnScreen && !webView.hasFocus()) {
             webView.requestFocus()
         }
     }
 
-    // Handle hardware TV remote keys directly on WebView (Menu -> Settings, Back -> Clean Exit)
+    // Intercept MENU and BACK keys directly on WebView so YouTube TV JS never steals Back to open/cycle sidebar
     DisposableEffect(webView) {
+        onWebViewAttached(webView)
         webView.setOnKeyListener { _, keyCode, event ->
             if (keyCode == KeyEvent.KEYCODE_MENU ||
                 keyCode == KeyEvent.KEYCODE_INFO ||
@@ -212,12 +188,9 @@ fun CleanTubeWebView(
                     latestOnToggleSettings()
                 }
                 true
-            } else if (keyCode == KeyEvent.KEYCODE_BACK &&
-                latestEnableBack &&
-                canNavigateBackCleanly()
-            ) {
+            } else if (keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) {
-                    performCleanBack()
+                    latestOnBackPressed()
                 }
                 true
             } else {
@@ -226,6 +199,7 @@ fun CleanTubeWebView(
         }
         onDispose {
             webView.setOnKeyListener(null)
+            onWebViewAttached(null)
         }
     }
 
@@ -279,10 +253,6 @@ fun CleanTubeWebView(
                 }
             }
         }
-    }
-
-    BackHandler(enabled = enableBackNavigation && (activeVideoId.isNotBlank() || isVideoWatchUrl(currentPageUrl) || isGoogleAuthOrDeviceUrl(currentPageUrl) || webView.canGoBack())) {
-        performCleanBack()
     }
 
     DisposableEffect(webView) {
@@ -354,13 +324,6 @@ fun CleanTubeWebView(
                 }
             }
         }
-    }
-}
-
-private fun applyUserAgentForUrl(webView: WebView, url: String?) {
-    val targetUa = if (isGoogleAuthOrDeviceUrl(url)) AUTH_USER_AGENT else TV_USER_AGENT
-    if (webView.settings.userAgentString != targetUa) {
-        webView.settings.userAgentString = targetUa
     }
 }
 
