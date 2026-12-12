@@ -1,11 +1,13 @@
 package com.example.ui.player
 
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Build
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
@@ -17,25 +19,15 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -44,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,15 +45,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
+import com.example.R
 import com.example.data.preferences.CleanTubeSettings
-import com.example.data.preferences.InterfaceMode
 import com.example.engine.AdBlockFilter
 import com.example.engine.CleanTubeScripts
-import com.example.engine.RefreshRateHelper
 import com.example.ui.PlayerCommand
 import kotlinx.coroutines.flow.SharedFlow
 import java.io.ByteArrayInputStream
@@ -68,56 +61,45 @@ import java.io.ByteArrayInputStream
 private const val TV_USER_AGENT =
     "Mozilla/5.0 (SMART-TV; Linux; Tizen 8.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/7.0 Chrome/130.0.6723.116 TV Safari/537.36"
 
-private const val MOBILE_USER_AGENT =
-    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.116 Mobile Safari/537.36"
+private const val AUTH_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 11; SHIELD Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.230 Safari/537.36"
 
 private fun isVideoWatchUrl(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
     return url.contains("/watch") || url.contains("v=") || url.contains("/shorts/")
 }
 
+private fun isGoogleAuthOrDeviceUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    val uri = runCatching { url.toUri() }.getOrNull() ?: return false
+    val host = uri.host?.lowercase().orEmpty()
+    val path = uri.encodedPath?.lowercase().orEmpty()
+    return host.contains("accounts.google.") ||
+        host.contains("accounts.youtube.") ||
+        (host.endsWith("google.com") && path.startsWith("/device")) ||
+        host.endsWith("yt.be") ||
+        (host.contains("youtube.com") && path.startsWith("/activate"))
+}
+
+private fun isAllowedInAppHost(host: String): Boolean {
+    val h = host.lowercase()
+    return h.contains("youtube.com") ||
+        h.contains("youtu.be") ||
+        h == "yt.be" ||
+        h.endsWith(".yt.be") ||
+        h.contains("google.com") ||
+        h.contains("accounts.google.") ||
+        h.contains("gstatic.com") ||
+        h.contains("googleapis.com") ||
+        h.contains("googleusercontent.com")
+}
+
 private class CleanTubeJsBridge(
-    private val onAdBlockedCallback: (Int) -> Unit,
-    private val onPlaybackStateCallback: (
-        videoId: String,
-        title: String,
-        channel: String,
-        positionSeconds: Long,
-        durationSeconds: Long,
-        isPlaying: Boolean,
-        isEnded: Boolean
-    ) -> Unit,
-    private val onVideoEndedCallback: (String) -> Unit
+    private val onVideoChangedCallback: (String) -> Unit
 ) {
     @JavascriptInterface
-    fun onAdBlocked(count: Int) {
-        onAdBlockedCallback(count)
-    }
-
-    @JavascriptInterface
-    fun onPlaybackState(
-        videoId: String,
-        title: String,
-        channel: String,
-        positionSeconds: Long,
-        durationSeconds: Long,
-        isPlaying: Boolean,
-        isEnded: Boolean
-    ) {
-        onPlaybackStateCallback(
-            videoId,
-            title,
-            channel,
-            positionSeconds,
-            durationSeconds,
-            isPlaying,
-            isEnded
-        )
-    }
-
-    @JavascriptInterface
-    fun onVideoEnded(videoId: String) {
-        onVideoEndedCallback(videoId)
+    fun onVideoChanged(videoId: String) {
+        onVideoChangedCallback(videoId)
     }
 }
 
@@ -127,37 +109,22 @@ fun CleanTubeWebView(
     settings: CleanTubeSettings,
     commands: SharedFlow<PlayerCommand>,
     enableBackNavigation: Boolean,
-    isWatchingVideo: Boolean,
+    activeVideoId: String,
+    onVideoChanged: (String) -> Unit,
     onExitVideoPlayback: () -> Unit,
-    onAdBlocked: (Int) -> Unit,
-    onPlaybackState: (
-        videoId: String,
-        title: String,
-        channel: String,
-        positionSeconds: Long,
-        durationSeconds: Long,
-        isPlaying: Boolean,
-        isEnded: Boolean
-    ) -> Unit,
-    onVideoEnded: (String) -> Unit,
-    onSwitchToMobileMode: () -> Unit,
+    onToggleSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
     val latestSettings by rememberUpdatedState(settings)
     val latestEnableBack by rememberUpdatedState(enableBackNavigation)
-    val latestIsWatching by rememberUpdatedState(isWatchingVideo)
+    val latestActiveVideoId by rememberUpdatedState(activeVideoId)
+    val latestOnVideoChanged by rememberUpdatedState(onVideoChanged)
     val latestOnExitVideoPlayback by rememberUpdatedState(onExitVideoPlayback)
-    val latestOnAdBlocked by rememberUpdatedState(onAdBlocked)
-    val latestOnPlaybackState by rememberUpdatedState(onPlaybackState)
-    val latestOnVideoEnded by rememberUpdatedState(onVideoEnded)
+    val latestOnToggleSettings by rememberUpdatedState(onToggleSettings)
 
-    var lastInterfaceMode by remember { mutableStateOf(settings.interfaceMode) }
-    var lastBrowseUrl by remember { mutableStateOf(settings.interfaceMode.url) }
-    var currentPageUrl by remember { mutableStateOf(settings.interfaceMode.url) }
-    var loadProgress by remember { mutableIntStateOf(0) }
-    var hasLoadedOnce by remember { mutableStateOf(false) }
+    var lastBrowseUrl by remember { mutableStateOf(CleanTubeSettings.YOUTUBE_TV_URL) }
+    var currentPageUrl by remember { mutableStateOf(CleanTubeSettings.YOUTUBE_TV_URL) }
     var loadErrorMessage by remember { mutableStateOf<String?>(null) }
     var rendererDead by remember { mutableStateOf(false) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
@@ -166,19 +133,11 @@ fun CleanTubeWebView(
         createConfiguredWebView(
             context = context,
             settingsProvider = { latestSettings },
-            onAdBlocked = { latestOnAdBlocked(it) },
-            onPlaybackState = { vid, title, chan, pos, dur, playing, ended ->
-                latestOnPlaybackState(vid, title, chan, pos, dur, playing, ended)
-            },
-            onVideoEnded = { latestOnVideoEnded(it) },
-            onProgressChanged = { progress ->
-                loadProgress = progress
-                if (progress >= 85) hasLoadedOnce = true
-            },
+            onVideoChanged = { latestOnVideoChanged(it) },
             onUrlVisited = { url ->
                 if (!url.isNullOrBlank()) {
                     currentPageUrl = url
-                    if (!isVideoWatchUrl(url)) {
+                    if (!isVideoWatchUrl(url) && !isGoogleAuthOrDeviceUrl(url)) {
                         lastBrowseUrl = url
                     }
                 }
@@ -193,12 +152,15 @@ fun CleanTubeWebView(
 
     val canNavigateBackCleanly = {
         val current = webView.url ?: currentPageUrl
-        latestIsWatching || isVideoWatchUrl(current) || webView.canGoBack()
+        latestActiveVideoId.isNotBlank() ||
+            isVideoWatchUrl(current) ||
+            isGoogleAuthOrDeviceUrl(current) ||
+            webView.canGoBack()
     }
 
     val performCleanBack: () -> Unit = {
         val current = webView.url ?: currentPageUrl
-        if (latestIsWatching || isVideoWatchUrl(current)) {
+        if (latestActiveVideoId.isNotBlank() || isVideoWatchUrl(current)) {
             webView.evaluateJavascript(CleanTubeScripts.pauseAndExitPlaybackScript(), null)
             latestOnExitVideoPlayback()
             val historyList = webView.copyBackForwardList()
@@ -214,24 +176,46 @@ fun CleanTubeWebView(
                 webView.goBackOrForward(targetSteps)
             } else {
                 val fallback = lastBrowseUrl.takeIf { !isVideoWatchUrl(it) }
-                    ?: latestSettings.interfaceMode.url
+                    ?: CleanTubeSettings.YOUTUBE_TV_URL
+                applyUserAgentForUrl(webView, fallback)
                 webView.loadUrl(fallback)
             }
             webView.postDelayed({
                 webView.evaluateJavascript(CleanTubeScripts.blurSidebarAndFocusContentScript(), null)
-            }, 250L)
+            }, 220L)
         } else if (webView.canGoBack()) {
             webView.goBack()
             webView.postDelayed({
                 webView.evaluateJavascript(CleanTubeScripts.blurSidebarAndFocusContentScript(), null)
-            }, 250L)
+            }, 220L)
+        } else if (isGoogleAuthOrDeviceUrl(current)) {
+            applyUserAgentForUrl(webView, CleanTubeSettings.YOUTUBE_TV_URL)
+            webView.loadUrl(CleanTubeSettings.YOUTUBE_TV_URL)
         }
     }
 
-    // Intercept hardware/TV remote KEYCODE_BACK directly on WebView so YouTube TV never opens or cycles its sidebar
+    // Re-focus WebView whenever Settings dialog closes so D-pad remote keys go straight to YouTube TV
+    LaunchedEffect(enableBackNavigation, webView) {
+        if (enableBackNavigation && !webView.hasFocus()) {
+            webView.requestFocus()
+        }
+    }
+
+    // Handle hardware TV remote keys directly on WebView (Menu -> Settings, Back -> Clean Exit)
     DisposableEffect(webView) {
         webView.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_BACK && latestEnableBack && canNavigateBackCleanly()) {
+            if (keyCode == KeyEvent.KEYCODE_MENU ||
+                keyCode == KeyEvent.KEYCODE_INFO ||
+                keyCode == KeyEvent.KEYCODE_SETTINGS
+            ) {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    latestOnToggleSettings()
+                }
+                true
+            } else if (keyCode == KeyEvent.KEYCODE_BACK &&
+                latestEnableBack &&
+                canNavigateBackCleanly()
+            ) {
                 if (event.action == KeyEvent.ACTION_UP) {
                     performCleanBack()
                 }
@@ -245,73 +229,59 @@ fun CleanTubeWebView(
         }
     }
 
-    // Update User-Agent when switching between YouTube TV Leanback & Mobile Clean Web
-    LaunchedEffect(settings.interfaceMode) {
-        val targetUa = when (settings.interfaceMode) {
-            InterfaceMode.TV_LEANBACK -> TV_USER_AGENT
-            InterfaceMode.MOBILE_CLEAN -> MOBILE_USER_AGENT
-        }
-        if (webView.settings.userAgentString != targetUa) {
-            webView.settings.userAgentString = targetUa
-        }
-        if (lastInterfaceMode != settings.interfaceMode) {
-            lastInterfaceMode = settings.interfaceMode
-            lastBrowseUrl = settings.interfaceMode.url
-            loadErrorMessage = null
-            webView.loadUrl(settings.interfaceMode.url)
-        }
-    }
-
-    // Live-sync config changes (quality, aspect ratio, end-screen cards, sidebar items, audio sync, live lock) into WebView
+    // Live-sync config changes (quality, aspect ratio, end-screen cards, safe decoder)
     LaunchedEffect(
         settings.qualityCap,
         settings.aspectRatio,
         settings.rememberAspectRatio,
         settings.showEndScreenCards,
-        settings.hiddenSidebarItems,
-        settings.audioSyncOffsetMs,
-        settings.lockLiveQuality
+        settings.safeVideoDecoder
     ) {
         if (webView.url != null) {
             webView.evaluateJavascript(CleanTubeScripts.buildBootstrapScript(settings), null)
         }
     }
 
-    // Initial load once + safety timeout so loading splash never blocks player
+    // Initial load into YouTube TV
     LaunchedEffect(webView) {
         if (webView.url == null) {
-            webView.settings.userAgentString = when (settings.interfaceMode) {
-                InterfaceMode.TV_LEANBACK -> TV_USER_AGENT
-                InterfaceMode.MOBILE_CLEAN -> MOBILE_USER_AGENT
-            }
-            val initialUrl = currentPageUrl.takeIf { it.isNotBlank() } ?: settings.interfaceMode.url
+            val initialUrl = currentPageUrl.takeIf { it.isNotBlank() } ?: CleanTubeSettings.YOUTUBE_TV_URL
+            applyUserAgentForUrl(webView, initialUrl)
             webView.loadUrl(initialUrl)
+            webView.requestFocus()
         }
-        kotlinx.coroutines.delay(5000)
-        hasLoadedOnce = true
     }
 
-    // Handle commands from ViewModel / Phone Remote / History / Search
+    // Handle explicit ViewModel commands
     LaunchedEffect(commands, webView) {
         commands.collect { cmd ->
             when (cmd) {
                 is PlayerCommand.LoadUrl -> {
                     loadErrorMessage = null
+                    applyUserAgentForUrl(webView, cmd.url)
                     webView.loadUrl(cmd.url)
+                    webView.requestFocus()
                 }
                 is PlayerCommand.RunJs -> webView.evaluateJavascript(cmd.script, null)
                 PlayerCommand.Reload -> {
                     loadErrorMessage = null
                     webView.reload()
                 }
-                is PlayerCommand.UpdateRefreshRate -> {
-                    RefreshRateHelper.applyPreferredRefreshRate(activity, cmd.fps, cmd.enabled)
+                PlayerCommand.ResetAuthCookies -> {
+                    loadErrorMessage = null
+                    val cm = CookieManager.getInstance()
+                    cm.removeAllCookies {
+                        cm.flush()
+                        applyUserAgentForUrl(webView, CleanTubeSettings.GOOGLE_DEVICE_URL)
+                        webView.loadUrl(CleanTubeSettings.GOOGLE_DEVICE_URL)
+                        webView.requestFocus()
+                    }
                 }
             }
         }
     }
 
-    BackHandler(enabled = enableBackNavigation && (isWatchingVideo || isVideoWatchUrl(currentPageUrl) || webView.canGoBack())) {
+    BackHandler(enabled = enableBackNavigation && (activeVideoId.isNotBlank() || isVideoWatchUrl(currentPageUrl) || isGoogleAuthOrDeviceUrl(currentPageUrl) || webView.canGoBack())) {
         performCleanBack()
     }
 
@@ -323,80 +293,20 @@ fun CleanTubeWebView(
     }
 
     Box(modifier = modifier) {
-        androidx.compose.runtime.key(webViewGeneration) {
+        key(webViewGeneration) {
             AndroidView(
-                factory = { webView },
+                factory = {
+                    webView.also { it.requestFocus() }
+                },
                 modifier = Modifier.fillMaxSize()
-            )
-        }
-
-        AnimatedVisibility(
-            visible = !hasLoadedOnce && loadErrorMessage == null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.background,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Shield,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(56.dp)
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "CleanTube",
-                        style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = if (settings.interfaceMode == InterfaceMode.TV_LEANBACK) {
-                            "Preparing Ad-Free YouTube TV Theater…"
-                        } else {
-                            "Preparing Ad-Free Mobile Web…"
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(20.dp))
-                    LinearProgressIndicator(
-                        progress = { (loadProgress.coerceIn(12, 100)) / 100f },
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .width(220.dp)
-                            .height(4.dp)
-                    )
-                }
-            }
-        }
-
-        if (hasLoadedOnce && loadProgress in 1..99) {
-            LinearProgressIndicator(
-                progress = { loadProgress / 100f },
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .align(Alignment.TopCenter)
             )
         }
 
         loadErrorMessage?.let { errorMsg ->
             Surface(
-                color = MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
+                color = MaterialTheme.colorScheme.background,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxSize()
             ) {
                 Column(
@@ -407,7 +317,7 @@ fun CleanTubeWebView(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "Unable to load video feed",
+                        text = stringResource(R.string.error_load_title),
                         style = MaterialTheme.typography.headlineSmall
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -429,17 +339,16 @@ fun CleanTubeWebView(
                                 }
                             }
                         ) {
-                            Text("Retry")
+                            Text(stringResource(R.string.action_retry))
                         }
-                        if (settings.interfaceMode == InterfaceMode.TV_LEANBACK) {
-                            OutlinedButton(
-                                onClick = {
-                                    loadErrorMessage = null
-                                    onSwitchToMobileMode()
-                                }
-                            ) {
-                                Text("Use Mobile Web")
+                        OutlinedButton(
+                            onClick = {
+                                loadErrorMessage = null
+                                applyUserAgentForUrl(webView, CleanTubeSettings.YOUTUBE_TV_URL)
+                                webView.loadUrl(CleanTubeSettings.YOUTUBE_TV_URL)
                             }
+                        ) {
+                            Text(stringResource(R.string.action_return_tv))
                         }
                     }
                 }
@@ -448,14 +357,18 @@ fun CleanTubeWebView(
     }
 }
 
+private fun applyUserAgentForUrl(webView: WebView, url: String?) {
+    val targetUa = if (isGoogleAuthOrDeviceUrl(url)) AUTH_USER_AGENT else TV_USER_AGENT
+    if (webView.settings.userAgentString != targetUa) {
+        webView.settings.userAgentString = targetUa
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
 private fun createConfiguredWebView(
     context: Context,
     settingsProvider: () -> CleanTubeSettings,
-    onAdBlocked: (Int) -> Unit,
-    onPlaybackState: (String, String, String, Long, Long, Boolean, Boolean) -> Unit,
-    onVideoEnded: (String) -> Unit,
-    onProgressChanged: (Int) -> Unit,
+    onVideoChanged: (String) -> Unit,
     onUrlVisited: (String?) -> Unit,
     onLoadError: (String?) -> Unit,
     onRendererGone: (String) -> Unit
@@ -466,8 +379,14 @@ private fun createConfiguredWebView(
             ViewGroup.LayoutParams.MATCH_PARENT
         )
         setBackgroundColor("#090B0F".toColorInt())
+        setLayerType(View.LAYER_TYPE_NONE, null)
+        setInitialScale(0)
         isFocusable = true
         isFocusableInTouchMode = true
+
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(this, true)
 
         settings.apply {
             javaScriptEnabled = true
@@ -477,24 +396,17 @@ private fun createConfiguredWebView(
             loadWithOverviewMode = true
             builtInZoomControls = false
             displayZoomControls = false
+            cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            userAgentString = TV_USER_AGENT
         }
 
         addJavascriptInterface(
-            CleanTubeJsBridge(
-                onAdBlockedCallback = onAdBlocked,
-                onPlaybackStateCallback = onPlaybackState,
-                onVideoEndedCallback = onVideoEnded
-            ),
+            CleanTubeJsBridge(onVideoChangedCallback = onVideoChanged),
             "CleanTubeBridge"
         )
 
         webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                super.onProgressChanged(view, newProgress)
-                onProgressChanged(newProgress)
-            }
-
             override fun onPermissionRequest(request: PermissionRequest?) {
                 request?.deny()
             }
@@ -507,7 +419,6 @@ private fun createConfiguredWebView(
             ): WebResourceResponse? {
                 val s = settingsProvider()
                 if (s.adBlockEnabled && AdBlockFilter.shouldBlock(request?.url)) {
-                    onAdBlocked(1)
                     return WebResourceResponse(
                         "text/plain",
                         "utf-8",
@@ -521,47 +432,55 @@ private fun createConfiguredWebView(
                 view: WebView?,
                 request: WebResourceRequest?
             ): Boolean {
-                val host = request?.url?.host?.lowercase() ?: return false
-                return !(host.contains("youtube.com") || host.contains("youtu.be") || host.contains("google.com"))
+                val uri = request?.url ?: return false
+                val host = uri.host ?: return false
+                if (!isAllowedInAppHost(host)) return true
+                view?.let { applyUserAgentForUrl(it, uri.toString()) }
+                return false
             }
 
             @Deprecated("Deprecated in Java")
             override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
-                val host = url?.let { runCatching { it.toUri().host?.lowercase() }.getOrNull() }
-                    ?: return false
-                return !(host.contains("youtube.com") || host.contains("youtu.be") || host.contains("google.com"))
+                val host = url?.let { runCatching { it.toUri().host }.getOrNull() } ?: return false
+                if (!isAllowedInAppHost(host)) return true
+                view?.let { applyUserAgentForUrl(it, url) }
+                return false
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 onUrlVisited(url)
-                view?.evaluateJavascript(
-                    CleanTubeScripts.buildBootstrapScript(settingsProvider()),
-                    null
-                )
+                if (!isGoogleAuthOrDeviceUrl(url)) {
+                    view?.evaluateJavascript(
+                        CleanTubeScripts.buildBootstrapScript(settingsProvider()),
+                        null
+                    )
+                }
             }
 
-            override fun onPageStarted(
-                view: WebView?,
-                url: String?,
-                favicon: android.graphics.Bitmap?
-            ) {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 onUrlVisited(url)
                 onLoadError(null)
-                view?.evaluateJavascript(
-                    CleanTubeScripts.buildBootstrapScript(settingsProvider()),
-                    null
-                )
+                view?.let { applyUserAgentForUrl(it, url) }
+                if (!isGoogleAuthOrDeviceUrl(url)) {
+                    view?.evaluateJavascript(
+                        CleanTubeScripts.buildBootstrapScript(settingsProvider()),
+                        null
+                    )
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 onUrlVisited(url)
-                view?.evaluateJavascript(
-                    CleanTubeScripts.buildBootstrapScript(settingsProvider()),
-                    null
-                )
+                CookieManager.getInstance().flush()
+                if (!isGoogleAuthOrDeviceUrl(url)) {
+                    view?.evaluateJavascript(
+                        CleanTubeScripts.buildBootstrapScript(settingsProvider()),
+                        null
+                    )
+                }
             }
 
             override fun onReceivedError(
@@ -571,7 +490,7 @@ private fun createConfiguredWebView(
             ) {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) {
-                    val desc = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    val desc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         error?.description?.toString()
                     } else null
                     onLoadError(desc ?: "Check your internet connection and try again.")
@@ -605,9 +524,9 @@ private fun createConfiguredWebView(
                 }
                 onRendererGone(
                     if (crashed) {
-                        "Video renderer restarted. Tap Retry to reload playback."
+                        "Video renderer restarted. Tap Retry to reload."
                     } else {
-                        "Video renderer was reclaimed by the system. Tap Retry to continue."
+                        "Video renderer was reclaimed due to low memory. Tap Retry to continue."
                     }
                 )
                 return true

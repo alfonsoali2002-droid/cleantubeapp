@@ -3,6 +3,12 @@ package com.example.engine
 import android.net.Uri
 
 object AdBlockFilter {
+    private val ALLOWED_AUTH_HOSTS = setOf(
+        "accounts.google.com",
+        "accounts.youtube.com",
+        "oauth2.googleapis.com"
+    )
+
     private val BLOCKED_HOSTS = setOf(
         "doubleclick.net",
         "googleadservices.com",
@@ -21,10 +27,8 @@ object AdBlockFilter {
         "/pagead/",
         "/ptracking",
         "/api/stats/ads",
-        "/api/stats/atr",
         "/get_midroll_info",
         "/youtubei/v1/player/ad_break",
-        "/youtubei/v1/log_event",
         "&adformat=",
         "&ad_type=",
         "adunit="
@@ -32,11 +36,26 @@ object AdBlockFilter {
 
     fun shouldBlock(uri: Uri?): Boolean {
         if (uri == null) return false
-        val host = uri.host?.lowercase() ?: return false
-        if (BLOCKED_HOSTS.any { host == it || host.endsWith(".$it") }) {
+        return shouldBlockUrl(
+            host = uri.host,
+            encodedPath = uri.encodedPath,
+            fullUrl = uri.toString()
+        )
+    }
+
+    fun shouldBlockUrl(host: String?, encodedPath: String?, fullUrl: String): Boolean {
+        val normalizedHost = host?.lowercase() ?: return false
+        if (ALLOWED_AUTH_HOSTS.any { normalizedHost == it || normalizedHost.endsWith(".$it") }) {
+            return false
+        }
+        val path = encodedPath?.lowercase().orEmpty()
+        if (normalizedHost.endsWith("google.com") && path.startsWith("/device")) {
+            return false
+        }
+        if (BLOCKED_HOSTS.any { normalizedHost == it || normalizedHost.endsWith(".$it") }) {
             return true
         }
-        val full = uri.toString().lowercase()
+        val full = fullUrl.lowercase()
         return BLOCKED_PATH_MARKERS.any { full.contains(it) }
     }
 }

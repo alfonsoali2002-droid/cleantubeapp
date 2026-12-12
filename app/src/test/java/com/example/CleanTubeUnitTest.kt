@@ -2,8 +2,8 @@ package com.example
 
 import com.example.data.preferences.CleanTubeSettings
 import com.example.data.preferences.QualityCap
-import com.example.data.preferences.SidebarMenuItem
 import com.example.data.preferences.VideoAspectRatio
+import com.example.engine.AdBlockFilter
 import com.example.engine.CleanTubeScripts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,7 +15,7 @@ class CleanTubeUnitTest {
 
     @Test
     fun `qualityCap defaults to Auto and caps all options at 1080p`() {
-        assertEquals(QualityCap.AUTO, CleanTubeSettings.defaultQualityCap())
+        assertEquals(QualityCap.AUTO, CleanTubeSettings().qualityCap)
         assertNull(QualityCap.AUTO.forceHeight)
         assertNull(QualityCap.AUTO.ytQualityToken)
         assertTrue(QualityCap.entries.all { it.maxHeight <= 1080 })
@@ -39,69 +39,81 @@ class CleanTubeUnitTest {
     }
 
     @Test
-    fun `audioSyncOffset clamps to -500 to +500ms and snaps to 25ms steps`() {
-        assertEquals(0, CleanTubeSettings().audioSyncOffsetMs)
-        assertEquals(-500, CleanTubeSettings.clampAndSnapAudioSyncMs(-900))
-        assertEquals(500, CleanTubeSettings.clampAndSnapAudioSyncMs(820))
-        assertEquals(125, CleanTubeSettings.clampAndSnapAudioSyncMs(118))
-        assertEquals(-75, CleanTubeSettings.clampAndSnapAudioSyncMs(-70))
-        assertEquals(25, CleanTubeSettings.clampAndSnapAudioSyncMs(20))
-    }
-
-    @Test
-    fun `sidebarMenuItem visibility toggles cleanly on CleanTubeSettings`() {
-        val defaultSettings = CleanTubeSettings()
-        assertTrue(SidebarMenuItem.entries.all { defaultSettings.isSidebarItemVisible(it) })
-
-        val custom = defaultSettings.copy(
-            hiddenSidebarItems = setOf(SidebarMenuItem.SHORTS, SidebarMenuItem.PLAYLISTS)
+    fun `adBlockFilter blocks ads while allowing google device sign-in and tv playback`() {
+        assertTrue(
+            AdBlockFilter.shouldBlockUrl(
+                "googleads.g.doubleclick.net",
+                "/pagead/id",
+                "https://googleads.g.doubleclick.net/pagead/id"
+            )
         )
-        assertTrue(custom.isSidebarItemVisible(SidebarMenuItem.HOME))
-        assertFalse(custom.isSidebarItemVisible(SidebarMenuItem.SHORTS))
-        assertFalse(custom.isSidebarItemVisible(SidebarMenuItem.PLAYLISTS))
-        assertTrue(custom.isSidebarItemVisible(SidebarMenuItem.WATCH_LATER))
+        assertTrue(
+            AdBlockFilter.shouldBlockUrl(
+                "www.youtube.com",
+                "/api/stats/ads",
+                "https://www.youtube.com/api/stats/ads?v=123"
+            )
+        )
+        assertTrue(
+            AdBlockFilter.shouldBlockUrl(
+                "www.youtube.com",
+                "/get_midroll_info",
+                "https://www.youtube.com/get_midroll_info?v=123"
+            )
+        )
+        assertFalse(
+            AdBlockFilter.shouldBlockUrl(
+                "www.youtube.com",
+                "/tv",
+                "https://www.youtube.com/tv#/watch?v=dQw4w9WgXcQ"
+            )
+        )
+        assertFalse(
+            AdBlockFilter.shouldBlockUrl(
+                "www.google.com",
+                "/device",
+                "https://www.google.com/device"
+            )
+        )
+        assertFalse(
+            AdBlockFilter.shouldBlockUrl(
+                "accounts.google.com",
+                "/v3/signin/identifier",
+                "https://accounts.google.com/v3/signin/identifier"
+            )
+        )
     }
 
     @Test
-    fun `bootstrapScript configures sync engine hardware codecs buffer live quality lock aspect ratio and endscreen cards`() {
-        val defaultSettings = CleanTubeSettings()
-        assertTrue(defaultSettings.rememberAspectRatio)
-        assertTrue(defaultSettings.showEndScreenCards)
+    fun `bootstrapScript is ES5 safe and configures 1080p cap safe decoder aspect ratio and endscreen cards`() {
+        val defaults = CleanTubeSettings()
+        assertTrue(defaults.rememberAspectRatio)
+        assertTrue(defaults.showEndScreenCards)
+        assertTrue(defaults.safeVideoDecoder)
 
         val script = CleanTubeScripts.buildBootstrapScript(
             CleanTubeSettings(
                 adBlockEnabled = true,
-                forceSdr = true,
                 qualityCap = QualityCap.HD_1080P,
                 aspectRatio = VideoAspectRatio.RATIO_16_9,
                 rememberAspectRatio = true,
                 showEndScreenCards = false,
-                audioSyncOffsetMs = -150,
-                lockLiveQuality = true,
-                hiddenSidebarItems = setOf(SidebarMenuItem.SHORTS, SidebarMenuItem.WATCH_LATER)
+                safeVideoDecoder = true
             )
         )
         assertTrue(script.contains("maxHeight: 1080"))
         assertTrue(script.contains("ytQualityToken: 'hd1080'"))
         assertTrue(script.contains("aspectRatio: '16_9'"))
-        assertTrue(script.contains("rememberAspectRatio: true"))
         assertTrue(script.contains("showEndScreenCards: false"))
+        assertTrue(script.contains("safeDecoder: true"))
+        assertTrue(script.contains("snapEven"))
         assertTrue(script.contains("applyEndScreenVisibility"))
         assertTrue(script.contains("cleantube-endscreen-css"))
         assertTrue(script.contains(".ytp-ce-element"))
         assertTrue(script.contains("ytlr-endscreen-renderer"))
-        assertTrue(script.contains("object-fit: contain"))
-        assertTrue(script.contains("audioSyncOffsetMs: -150"))
-        assertTrue(script.contains("lockLiveQuality: true"))
-        assertTrue(script.contains("audioBufferMarginSeconds: 8"))
         assertTrue(script.contains("background: transparent !important"))
-        assertTrue(script.contains("content-visibility: auto"))
-        assertTrue(script.contains("backdrop-filter: none !important"))
-        assertTrue(script.contains("addSourceBuffer"))
-        assertTrue(script.contains("syncVideoFramesToAudioClock"))
-        assertTrue(script.contains("maintainLiveBufferAndQuality"))
-        assertTrue(script.contains("'shorts'"))
-        assertTrue(script.contains("'watch_later'"))
+        assertFalse(script.contains("Object.assign"))
+        assertFalse(script.contains(".endsWith("))
         assertTrue(CleanTubeScripts.pauseAndExitPlaybackScript().contains("v.pause()"))
         assertTrue(CleanTubeScripts.blurSidebarAndFocusContentScript().contains("ytlr-browse-renderer"))
     }
