@@ -1,6 +1,6 @@
 {
   "name": "YourTube",
-  "description": "Lightweight YouTube TV experience for Android TV boxes (Android 6.0+) with YouTube Data API v3, Google OAuth 2.0 Device Sign-In, ExoPlayer 2.18.7, SponsorBlock, and local watch history.",
+  "description": "Lean YouTube TV WebView player for Android 6.0+ TV boxes with ES5 ad filtering, safe hardware decoder controls, and remote Back-button navigation.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

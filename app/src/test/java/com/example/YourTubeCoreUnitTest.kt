@@ -1,67 +1,43 @@
 package com.example
 
-import com.example.data.model.SponsorCategory
-import com.example.data.model.SponsorSegment
-import com.example.data.repository.FormatUtils
-import com.example.player.SponsorBlockEvaluator
-import com.example.player.SponsorEvalResult
-import org.junit.Assert.assertEquals
+import com.example.data.preferences.TvAspectRatio
+import com.example.data.preferences.YourTubeTvSettings
+import com.example.engine.AdBlockFilter
+import com.example.engine.YourTubeTvScripts
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class YourTubeCoreUnitTest {
 
     @Test
-    fun `parse ISO 8601 durations accurately`() {
-        assertEquals(3862L, FormatUtils.parseIsoDurationToSeconds("PT1H4M22S"))
-        assertEquals(253L, FormatUtils.parseIsoDurationToSeconds("PT4M13S"))
-        assertEquals(58L, FormatUtils.parseIsoDurationToSeconds("PT58S"))
-        assertEquals(0L, FormatUtils.parseIsoDurationToSeconds("P0D"))
-    }
-
-    @Test
-    fun `format duration and view counts cleanly`() {
-        assertEquals("1:04:22", FormatUtils.formatDurationSeconds(3862L))
-        assertEquals("4:13", FormatUtils.formatDurationSeconds(253L))
-        assertEquals("1.5M views", FormatUtils.formatViewCount("1500000"))
-        assertEquals("42.0K views", FormatUtils.formatViewCount("42000"))
-    }
-
-    @Test
-    fun `sponsorblock evaluator triggers auto skip once and manual skip for prompt categories`() {
-        val evaluator = SponsorBlockEvaluator()
-        val segments = listOf(
-            SponsorSegment(
-                uuid = "seg-sponsor",
-                category = SponsorCategory.SPONSOR,
-                startSec = 10f,
-                endSec = 25f
-            ),
-            SponsorSegment(
-                uuid = "seg-interaction",
-                category = SponsorCategory.INTERACTION,
-                startSec = 40f,
-                endSec = 50f
+    fun `es5 runtime script avoids ES6 syntax unsupported on legacy Android 6 WebView`() {
+        val script = YourTubeTvScripts.buildRuntimePatchScript(
+            YourTubeTvSettings(
+                adFilterEnabled = true,
+                aspectRatio = TvAspectRatio.FILL,
+                showEndScreenCards = false
             )
         )
+        assertFalse(script.contains("=>"))
+        assertFalse(script.contains("const "))
+        assertFalse(script.contains("let "))
+        assertTrue(script.contains("function()"))
+        assertTrue(script.contains("var "))
 
-        val autoCats = setOf(SponsorCategory.SPONSOR)
-        val manualCats = setOf(SponsorCategory.INTERACTION)
+        val emeGuard = YourTubeTvScripts.buildEarlyEmeGuardScript(hasWidevineDrm = false)
+        assertFalse(emeGuard.contains("=>"))
+        assertFalse(emeGuard.contains("const "))
+        assertFalse(emeGuard.contains("let "))
+        assertTrue(emeGuard.contains("requestMediaKeySystemAccess"))
+    }
 
-        val firstEval = evaluator.evaluate(12_000L, segments, true, autoCats, manualCats)
-        assertTrue(firstEval is SponsorEvalResult.AutoSkip)
-        assertEquals(25_100L, (firstEval as SponsorEvalResult.AutoSkip).targetMs)
-
-        // If user rewinds back into the same segment, it should prompt manual skip instead of auto-skip loop
-        val secondEval = evaluator.evaluate(12_000L, segments, true, autoCats, manualCats)
-        assertTrue(secondEval is SponsorEvalResult.PromptManualSkip)
-
-        // Manual category prompts manual skip
-        val interactionEval = evaluator.evaluate(42_000L, segments, true, autoCats, manualCats)
-        assertTrue(interactionEval is SponsorEvalResult.PromptManualSkip)
-
-        // Disabled SponsorBlock returns None
-        val disabledEval = evaluator.evaluate(42_000L, segments, false, autoCats, manualCats)
-        assertTrue(disabledEval is SponsorEvalResult.None)
+    @Test
+    fun `adblock filter blocks known ad endpoints and allows normal youtube tv urls`() {
+        assertTrue(AdBlockFilter.shouldBlockUrl("https://googleads.g.doubleclick.net/pagead/id"))
+        assertTrue(AdBlockFilter.shouldBlockUrl("https://www.youtube.com/api/stats/ads?foo=bar"))
+        assertTrue(AdBlockFilter.shouldBlockUrl("https://www.youtube.com/pagead/viewthroughconversion/123"))
+        assertFalse(AdBlockFilter.shouldBlockUrl("https://www.youtube.com/tv"))
+        assertFalse(AdBlockFilter.shouldBlockUrl("https://i.ytimg.com/vi/abc123/hqdefault.jpg"))
     }
 }
