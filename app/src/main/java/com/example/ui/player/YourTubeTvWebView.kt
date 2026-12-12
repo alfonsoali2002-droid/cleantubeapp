@@ -3,16 +3,13 @@ package com.example.ui.player
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
-import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -30,9 +27,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -50,8 +49,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
@@ -59,12 +62,15 @@ import com.example.data.preferences.YourTubeTvSettings
 import com.example.engine.AdBlockFilter
 import com.example.engine.YourTubeTvScripts
 import com.example.ui.TvWebCommand
+import com.example.ui.theme.YourTubeTheme
 import com.example.ui.theme.YtTvBackground
 import com.example.ui.theme.YtTvCardSurface
 import com.example.ui.theme.YtTvFocusWhite
 import com.example.ui.theme.YtTvRed
 import com.example.ui.theme.YtTvTextPrimary
 import com.example.ui.theme.YtTvTextSecondary
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 
 private const val SMART_TV_USER_AGENT =
@@ -72,6 +78,8 @@ private const val SMART_TV_USER_AGENT =
 
 private const val STANDARD_AUTH_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 11; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+private const val PAGE_LOAD_TIMEOUT_MS = 18_000L
 
 private fun likelyHasHardwareDrm(): Boolean {
     val fingerprint = Build.FINGERPRINT.lowercase()
@@ -86,9 +94,24 @@ private fun likelyHasHardwareDrm(): Boolean {
     return !isEmulator
 }
 
+private fun extractHostLower(url: String): String {
+    val schemeEnd = url.indexOf("://")
+    if (schemeEnd <= 0) return ""
+    val afterScheme = schemeEnd + 3
+    val pathStart = url.indexOf('/', startIndex = afterScheme)
+    val queryStart = url.indexOf('?', startIndex = afterScheme)
+    val end = when {
+        pathStart != -1 && queryStart != -1 -> minOf(pathStart, queryStart)
+        pathStart != -1 -> pathStart
+        queryStart != -1 -> queryStart
+        else -> url.length
+    }
+    return url.substring(afterScheme, end).substringBefore(':').lowercase()
+}
+
 fun isGoogleAuthOrDeviceUrl(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
-    val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+    val host = extractHostLower(url)
     return host.contains("accounts.google.") ||
         (host.contains("google.") && url.contains("/device"))
 }
@@ -106,14 +129,17 @@ fun isVideoWatchUrl(url: String?): Boolean {
     return url.contains("/watch") || url.contains("?v=") || url.contains("&v=")
 }
 
-fun applyUserAgentForUrl(webView: WebView, url: String?) {
+fun applyUserAgentForUrl(webView: WebView, url: String?): Boolean {
     val targetUa = if (isGoogleAuthOrDeviceUrl(url)) {
         STANDARD_AUTH_USER_AGENT
     } else {
         SMART_TV_USER_AGENT
     }
-    if (webView.settings.userAgentString != targetUa) {
+    return if (webView.settings.userAgentString != targetUa) {
         webView.settings.userAgentString = targetUa
+        true
+    } else {
+        false
     }
 }
 
@@ -140,6 +166,32 @@ fun YourTubeTvWebView(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (LocalInspectionMode.current) {
+        Box(
+            modifier = modifier
+                .background(YtTvBackground)
+                .safeDrawingPadding(),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = YtTvTextPrimary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.preview_webview_placeholder),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = YtTvTextSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+        return
+    }
+
+    val context = LocalContext.current
     val latestSettings by rememberUpdatedState(settings)
     val latestOnVideoChanged by rememberUpdatedState(onVideoChanged)
     val latestOnBrowseUrlChanged by rememberUpdatedState(onBrowseUrlChanged)
@@ -153,6 +205,16 @@ fun YourTubeTvWebView(
         YourTubeTvBridge { vid -> latestOnVideoChanged(vid) }
     }
 
+    LaunchedEffect(isLoading, loadError) {
+        if (isLoading && loadError == null) {
+            delay(PAGE_LOAD_TIMEOUT_MS)
+            if (isLoading && loadError == null) {
+                isLoading = false
+                loadError = context.getString(R.string.error_timeout_message)
+            }
+        }
+    }
+
     LaunchedEffect(commands, webViewRef) {
         commands.collect { cmd ->
             val wv = webViewRef ?: return@collect
@@ -164,15 +226,19 @@ fun YourTubeTvWebView(
                 }
                 TvWebCommand.OpenDeviceSignIn -> {
                     loadError = null
+                    isLoading = true
                     applyUserAgentForUrl(wv, YourTubeTvSettings.GOOGLE_DEVICE_URL)
                     wv.loadUrl(YourTubeTvSettings.GOOGLE_DEVICE_URL)
                 }
                 TvWebCommand.ReturnToTv -> {
                     loadError = null
+                    isLoading = true
                     applyUserAgentForUrl(wv, YourTubeTvSettings.YOUTUBE_TV_URL)
                     wv.loadUrl(YourTubeTvSettings.YOUTUBE_TV_URL)
                 }
                 TvWebCommand.ResetSignInSession -> {
+                    loadError = null
+                    isLoading = true
                     CookieManager.getInstance().removeAllCookies {
                         CookieManager.getInstance().flush()
                         applyUserAgentForUrl(wv, YourTubeTvSettings.YOUTUBE_TV_URL)
@@ -221,7 +287,6 @@ fun YourTubeTvWebView(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     setBackgroundColor(Color.BLACK)
-                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
                     isFocusable = true
                     isFocusableInTouchMode = true
 
@@ -267,6 +332,11 @@ fun YourTubeTvWebView(
                             }
                         }
 
+                        override fun onPageCommitVisible(view: WebView?, url: String?) {
+                            super.onPageCommitVisible(view, url)
+                            isLoading = false
+                        }
+
                         override fun shouldInterceptRequest(
                             view: WebView?,
                             request: WebResourceRequest?
@@ -278,13 +348,26 @@ fun YourTubeTvWebView(
                             return super.shouldInterceptRequest(view, request)
                         }
 
+                        @Deprecated("Deprecated in Java")
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            url: String?
+                        ): Boolean {
+                            if (view != null && url != null && applyUserAgentForUrl(view, url)) {
+                                view.loadUrl(url)
+                                return true
+                            }
+                            return false
+                        }
+
                         override fun shouldOverrideUrlLoading(
                             view: WebView?,
                             request: WebResourceRequest?
                         ): Boolean {
                             val target = request?.url?.toString() ?: return false
-                            if (view != null) {
-                                applyUserAgentForUrl(view, target)
+                            if (view != null && applyUserAgentForUrl(view, target)) {
+                                view.loadUrl(target)
+                                return true
                             }
                             return false
                         }
@@ -331,16 +414,16 @@ fun YourTubeTvWebView(
                             }
                         }
 
-                        override fun onRenderProcessGone(
+                        override fun onReceivedHttpError(
                             view: WebView?,
-                            detail: RenderProcessGoneDetail?
-                        ): Boolean {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            request: WebResourceRequest?,
+                            errorResponse: WebResourceResponse?
+                        ) {
+                            val status = errorResponse?.statusCode ?: 0
+                            if (request?.isForMainFrame == true && status >= 400) {
                                 isLoading = false
-                                loadError = "WebView renderer restarted to free memory."
-                                return true
+                                loadError = ctx.getString(R.string.error_http_status, status)
                             }
-                            return super.onRenderProcessGone(view, detail)
                         }
                     }
 
@@ -353,57 +436,88 @@ fun YourTubeTvWebView(
         )
 
         if (isLoading && loadError == null) {
-            CircularProgressIndicator(
-                color = YtTvRed,
-                modifier = Modifier.align(Alignment.Center)
-            )
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CircularProgressIndicator(color = YtTvRed)
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = stringResource(R.string.loading_youtube_tv),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = YtTvTextSecondary
+                )
+            }
         }
 
         if (loadError != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(YtTvBackground),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    color = YtTvCardSurface,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.width(460.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = stringResource(R.string.error_load_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = YtTvTextPrimary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = loadError.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = YtTvTextSecondary
-                        )
-                        Spacer(modifier = Modifier.height(18.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            TvErrorButton(
-                                label = stringResource(R.string.action_retry),
-                                isPrimary = true,
-                                onClick = {
-                                    loadError = null
-                                    isLoading = true
-                                    webViewRef?.loadUrl(YourTubeTvSettings.YOUTUBE_TV_URL)
-                                }
-                            )
-                            TvErrorButton(
-                                label = stringResource(R.string.nav_settings),
-                                isPrimary = false,
-                                onClick = onOpenSettings
-                            )
-                        }
+            TvLoadErrorOverlay(
+                errorMessage = loadError.orEmpty(),
+                onRetry = {
+                    loadError = null
+                    isLoading = true
+                    val target = YourTubeTvSettings.YOUTUBE_TV_URL
+                    webViewRef?.let { wv ->
+                        applyUserAgentForUrl(wv, target)
+                        wv.loadUrl(target)
                     }
+                },
+                onOpenSettings = onOpenSettings
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvLoadErrorOverlay(
+    errorMessage: String,
+    onRetry: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(YtTvBackground)
+            .safeDrawingPadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = YtTvCardSurface,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = stringResource(R.string.error_load_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = YtTvTextPrimary,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = YtTvTextSecondary,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvErrorButton(
+                        label = stringResource(R.string.action_retry),
+                        isPrimary = true,
+                        onClick = onRetry
+                    )
+                    TvErrorButton(
+                        label = stringResource(R.string.nav_settings),
+                        isPrimary = false,
+                        onClick = onOpenSettings
+                    )
                 }
             }
         }
@@ -436,6 +550,23 @@ private fun TvErrorButton(
             style = MaterialTheme.typography.labelLarge,
             color = if (focused) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+        )
+    }
+}
+
+@Preview(device = "spec:width=1280dp,height=720dp,dpi=213")
+@Composable
+private fun YourTubeTvWebViewPreview() {
+    YourTubeTheme {
+        YourTubeTvWebView(
+            settings = YourTubeTvSettings(),
+            commands = remember { MutableSharedFlow() },
+            isActiveOnScreen = true,
+            onWebViewAttached = {},
+            onBrowseUrlChanged = {},
+            onVideoChanged = {},
+            onOpenSettings = {},
+            modifier = Modifier.fillMaxSize()
         )
     }
 }

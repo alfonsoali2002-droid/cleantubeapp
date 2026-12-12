@@ -20,6 +20,10 @@
     <string name="action_return_tv">Return to YouTube TV</string>
     <string name="action_switch_account">Reset Sign-In Session</string>
     <string name="error_load_title">Unable to load YouTube TV</string>
+    <string name="loading_youtube_tv">Loading YourTube TV…</string>
+    <string name="error_timeout_message">Connection timed out. Check your internet connection or try again.</string>
+    <string name="error_http_status">HTTP error %1$d while loading page</string>
+    <string name="preview_webview_placeholder">YouTube TV WebView (live playback runs on device)</string>
     <string name="action_retry">Retry</string>
     <string name="nav_settings">Settings</string>
 </resources>

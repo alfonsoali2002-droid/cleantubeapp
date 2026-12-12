@@ -7,19 +7,20 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -40,11 +41,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.preferences.TvAspectRatio
 import com.example.data.preferences.TvQualityCap
 import com.example.data.preferences.YourTubeTvSettings
+import com.example.ui.theme.YourTubeTheme
 import com.example.ui.theme.YtTvCardSurface
 import com.example.ui.theme.YtTvChipSurface
 import com.example.ui.theme.YtTvElevated
@@ -76,6 +79,8 @@ fun TvSettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.78f))
+            .safeDrawingPadding()
+            .padding(24.dp)
             .testTag("tv_settings_overlay"),
         contentAlignment = Alignment.Center
     ) {
@@ -84,8 +89,8 @@ fun TvSettingsScreen(
             shape = RoundedCornerShape(18.dp),
             border = BorderStroke(1.dp, YtTvChipSurface),
             modifier = Modifier
-                .width(740.dp)
-                .padding(24.dp)
+                .widthIn(max = 740.dp)
+                .fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(24.dp)) {
                 Row(
@@ -93,7 +98,7 @@ fun TvSettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
                             text = stringResource(R.string.settings_title),
                             style = MaterialTheme.typography.headlineSmall,
@@ -117,7 +122,9 @@ fun TvSettingsScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 LazyColumn(
-                    modifier = Modifier.height(420.dp),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 12.dp)
                 ) {
@@ -193,7 +200,11 @@ fun TvSettingsScreen(
                                     color = YtTvTextSecondary
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     SettingsPillButton(
                                         label = stringResource(R.string.action_open_device_signin),
                                         isPrimary = true,
@@ -263,6 +274,7 @@ private fun SettingsSwitchItem(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsChoiceCard(
     title: String,
@@ -277,7 +289,10 @@ private fun SettingsChoiceCard(
         Column(modifier = Modifier.padding(14.dp)) {
             Text(text = title, style = MaterialTheme.typography.titleMedium, color = YtTvTextPrimary)
             Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 options.forEachIndexed { idx, (label, selected) ->
                     SettingsPillButton(
                         label = label,
@@ -318,6 +333,26 @@ private fun SettingsPillButton(
             style = MaterialTheme.typography.labelLarge,
             color = if (focused) Color.Black else Color.White,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+        )
+    }
+}
+
+@Preview(device = "spec:width=1280dp,height=720dp,dpi=213")
+@Composable
+private fun TvSettingsScreenPreview() {
+    YourTubeTheme {
+        TvSettingsScreen(
+            settings = YourTubeTvSettings(),
+            onSelectQuality = {},
+            onSelectAspectRatio = {},
+            onToggleRememberAspectRatio = {},
+            onToggleEndScreenCards = {},
+            onToggleAdFilter = {},
+            onToggleSafeDecoder = {},
+            onOpenDeviceSignIn = {},
+            onReturnToTv = {},
+            onResetSignIn = {},
+            onDismiss = {}
         )
     }
 }
